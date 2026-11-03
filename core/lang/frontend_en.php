@@ -47,6 +47,10 @@ return [
     'category_prefix'        => 'Category: ',
     'archive_title'          => 'Archive',
     'menu_aria'              => 'Menu',
+    'theme_toggle_aria'      => 'Color scheme',
+    'theme_system'           => 'Auto',
+    'theme_light'            => 'Light',
+    'theme_dark'             => 'Dark',
     // Server-side search. %s is the query, %d the minimum term length.
     'search_results_heading' => 'Search results for “%s”',
     'search_no_results'      => 'No articles matched “%s”.',

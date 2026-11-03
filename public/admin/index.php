@@ -140,7 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Admin UI language (determined from the user's locale setting)
 // Fix it early so API handlers (/upload etc.) can also translate exception messages.
 // ============================================================
-$userLocale = 'ja';
+$userLocale = 'en';
 if (Auth::isSuperUser()) {
     $userLocale = Env::get('SUPER_USER_LOCALE', 'en');
 } else {

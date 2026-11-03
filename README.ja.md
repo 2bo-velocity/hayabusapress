@@ -181,6 +181,8 @@ php core/cli.php system:init && php core/cli.php plugins:rebuild
 
 **1.7.1** はスキーマを変えません（`V001007000` のまま）。手順4（`system:init`）だけで、`robots.txt` が無いサイトには既定のものが書かれます（あるものは置き換えません）。
 
+**1.8.0** はスキーマを変えません（`V001007000` のまま）。手順4（`system:init`）だけです。`system:init` がページキャッシュも空にするので、直後のアクセスで作り直されます。
+
 #### SSH が無い場合
 
 新しいファイルを FTP でアップロードしてから、**管理画面 → メンテナンス → アップグレード**を開きます。同じ手順をブラウザで順に進めます。
@@ -709,7 +711,8 @@ hayabusapress/
 │       ├── 404.tpl.php
 │       └── assets/
 │           ├── style.css           # {# inline_css 'style.css' #} → FPCに焼き込み
-│           └── app.js              # {# inline_js 'app.js' #}  → FPCに焼き込み
+│           ├── app.js              # {# inline_js 'app.js' #}  → FPCに焼き込み
+│           └── theme-init.js       # {# inline_js 'theme-init.js' #}（<head>・配色の復元）
 │
 ├── plugins/                        # プラグインディレクトリ（Web到達不可）
 │   ├── hbp-helloworld/             # 同梱：最小ルートプラグインのチュートリアル

@@ -186,6 +186,9 @@ be backfilled.
 Upgrading to **1.7.1** changes no schema (`V001007000` stays): run step 4 (`system:init`) only. A site
 with no `robots.txt` gets the default one; an existing file is kept.
 
+Upgrading to **1.8.0** changes no schema (`V001007000` stays): run step 4 (`system:init`) only. It now
+also empties the page cache, so the first visits afterwards rebuild it.
+
 #### Without SSH
 
 Upload the new files over FTP, then open **Admin → Maintenance → Upgrade**. It walks through the same
@@ -721,7 +724,8 @@ hayabusapress/
 │       ├── 404.tpl.php
 │       └── assets/
 │           ├── style.css           # {# inline_css 'style.css' #} → baked into FPC
-│           └── app.js              # {# inline_js 'app.js' #}  → baked into FPC
+│           ├── app.js              # {# inline_js 'app.js' #}  → baked into FPC
+│           └── theme-init.js       # {# inline_js 'theme-init.js' #} in <head>: restores the color scheme
 │
 ├── plugins/                        # Plugin directory (web-inaccessible)
 │   ├── hbp-helloworld/             # Bundled: minimal route plugin tutorial

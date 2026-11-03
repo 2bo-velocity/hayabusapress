@@ -4,6 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+{# inline_js 'theme-init.js' #}
 {{{ $seoMeta ?? '<title>' . htmlspecialchars($siteName ?? 'HBP', ENT_QUOTES, 'UTF-8') . '</title>' }}}
 {{{ $seoHead ?? '' }}}
 <?php
@@ -68,9 +69,19 @@ $layout = $layout ?? ThemeManager::layout(null);
             echo '</div>';
         }
         ?>
-        <button type="button" class="hbp-hamburger" id="hamburgerBtn" aria-label="{@ menu_aria @}" aria-controls="spMenu" aria-expanded="false">
-            <span></span><span></span><span></span>
-        </button>
+        <div class="hbp-header-tools">
+            <button type="button" class="hbp-theme-toggle" id="hbpThemeToggle" data-mode="system" hidden
+                    data-label-aria="{@ theme_toggle_aria @}" data-label-system="{@ theme_system @}"
+                    data-label-light="{@ theme_light @}" data-label-dark="{@ theme_dark @}">
+                <svg class="hbp-theme-icon hbp-theme-icon-system" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                <svg class="hbp-theme-icon hbp-theme-icon-light" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                <svg class="hbp-theme-icon hbp-theme-icon-dark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                <span class="hbp-theme-label">{@ theme_system @}</span>
+            </button>
+            <button type="button" class="hbp-hamburger" id="hamburgerBtn" aria-label="{@ menu_aria @}" aria-controls="spMenu" aria-expanded="false">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
     </div>
 </header>
 

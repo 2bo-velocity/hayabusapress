@@ -47,6 +47,10 @@ return [
     'category_prefix'        => 'カテゴリ: ',
     'archive_title'          => 'アーカイブ',
     'menu_aria'              => 'メニュー',
+    'theme_toggle_aria'      => '配色',
+    'theme_system'           => '自動',
+    'theme_light'            => 'ライト',
+    'theme_dark'             => 'ダーク',
     // Server-side search. %s is the query, %d the minimum term length.
     'search_results_heading' => '「%s」の検索結果',
     'search_no_results'      => '「%s」に一致する記事は見つかりませんでした。',

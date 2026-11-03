@@ -291,6 +291,15 @@ function cmd_init(): void
     ThemeManager::publishAll();
     echo "  ThemeManager           [OK]\n";
 
+    // Same as Maintenance -> "Rebuild everything": compiled views and every cached page go.
+    // Cached pages carry the theme's inline scripts as they were when cached, while the CSP above
+    // is recomputed from the current files; after an upgrade that changes a theme script, an old
+    // page's script would be blocked under CSP_MODE=enforce until that page was purged.
+    require_once CORE_PATH . '/CacheManager.php';
+    ViewCompiler::clearAll();
+    CacheManager::purgeAll();
+    echo "  Views + page cache     [cleared]\n";
+
     // recompute next_schedule.php (for pseudo-cron)
     if (class_exists('Scheduler')) {
         Scheduler::recompileNext();

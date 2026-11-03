@@ -39,8 +39,10 @@ class SecurityHeaderCompiler
         $imgHosts    = self::hostList('CSP_IMG_HOSTS', '');
         $scriptHosts = self::hostList('CSP_SCRIPT_HOSTS', '');
 
-        $inlineCssHash = self::computeInlineAssetHash('style.css');
-        $inlineJsHash  = self::computeInlineAssetHash('app.js');
+        // Every asset the active theme embeds with {# inline_css #} / {# inline_js #}
+        $inline        = self::themeInlineAssets();
+        $inlineCssHash = self::assetHashes($inline['css']);
+        $inlineJsHash  = self::assetHashes($inline['js']);
         $snippetHashes = self::inlineSourceHashes();
 
         $frameSrc = empty($embedHosts) ? "'none'" : implode(' ', $embedHosts);
@@ -48,8 +50,8 @@ class SecurityHeaderCompiler
         // Public-screen profile
         if ($cssMode === 'external') {
             $styleSrc = self::sources(["'self'"], $snippetHashes['style']);
-        } elseif ($inlineCssHash) {
-            $styleSrc = self::sources(["'self'", "'sha256-{$inlineCssHash}'"], $snippetHashes['style']);
+        } elseif ($inlineCssHash !== []) {
+            $styleSrc = self::sources(array_merge(["'self'"], $inlineCssHash), $snippetHashes['style']);
         } else {
             // No hashes here: a browser that sees a hash ignores 'unsafe-inline'.
             $styleSrc = "'self' 'unsafe-inline'";
@@ -57,7 +59,7 @@ class SecurityHeaderCompiler
 
         $scriptSrc = self::sources(
             ["'self'"],
-            $inlineJsHash ? ["'sha256-{$inlineJsHash}'"] : [],
+            $inlineJsHash,
             $snippetHashes['script'],
             $scriptHosts
         );
@@ -87,8 +89,8 @@ class SecurityHeaderCompiler
             'frontend' => [
                 'csp'     => $frontendCsp,
                 'csp_mode' => $cspMode,
-                'inline_css_hash' => $inlineCssHash,
-                'inline_js_hash'  => $inlineJsHash,
+                'inline_css_hashes' => $inlineCssHash,
+                'inline_js_hashes'  => $inlineJsHash,
             ],
             'admin' => [
                 'csp'     => $adminCsp,
@@ -150,6 +152,40 @@ class SecurityHeaderCompiler
         if ($isHttps) {
             header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
         }
+    }
+
+    /**
+     * Files the active theme embeds, read from its templates: ['css' => [file...], 'js' => [file...]].
+     * style.css and app.js are always included (the bundled theme's names, hashed by name before
+     * the templates were read), so a theme that embeds them from elsewhere keeps working.
+     */
+    private static function themeInlineAssets(): array
+    {
+        $theme = class_exists('ThemeManager') ? ThemeManager::active() : 'default';
+        $found = ['css' => ['style.css' => true], 'js' => ['app.js' => true]];
+        foreach (glob(ROOT_PATH . '/themes/' . $theme . '/*.tpl.php') ?: [] as $tpl) {
+            $src = (string)file_get_contents($tpl);
+            // Same pattern as ViewCompiler::compileAssets()
+            if (preg_match_all('/\{#\s*inline_(css|js)\s+[\'"]([^\'"]+)[\'"]\s*#\}/', $src, $m, PREG_SET_ORDER)) {
+                foreach ($m as $hit) {
+                    $found[$hit[1]][$hit[2]] = true;
+                }
+            }
+        }
+        return ['css' => array_keys($found['css']), 'js' => array_keys($found['js'])];
+    }
+
+    /** CSP sources ('sha256-…') for the given theme assets; files that do not exist are skipped. */
+    private static function assetHashes(array $files): array
+    {
+        $out = [];
+        foreach ($files as $file) {
+            $hash = self::computeInlineAssetHash($file);
+            if ($hash !== '') {
+                $out["'sha256-{$hash}'"] = true;
+            }
+        }
+        return array_keys($out);
     }
 
     /**

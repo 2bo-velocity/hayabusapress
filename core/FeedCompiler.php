@@ -49,7 +49,7 @@ class FeedCompiler
     /** The formats FEED_FORMAT asks for. */
     public static function formats(): array
     {
-        $raw = strtolower(trim(class_exists('Env') ? Env::get('FEED_FORMAT', 'both') : ($_ENV['FEED_FORMAT'] ?? 'both')));
+        $raw = strtolower(trim(Env::get('FEED_FORMAT', 'both')));
         $map = ['both' => ['atom', 'rss'], 'all' => ['atom', 'rss', 'json']];
         $out = [];
         foreach (preg_split('/\s*,\s*/', $raw) ?: [] as $f) {
@@ -88,11 +88,11 @@ class FeedCompiler
         }
 
         $itemCount   = self::clampItemCount(
-            class_exists('Env') ? Env::int('FEED_ITEM_COUNT', self::MAX_ITEM_COUNT) : (int)($_ENV['FEED_ITEM_COUNT'] ?? self::MAX_ITEM_COUNT)
+            Env::int('FEED_ITEM_COUNT', self::MAX_ITEM_COUNT)
         );
-        $siteUrl     = rtrim(class_exists('Env') ? Env::get('SITE_URL', '') : ($_ENV['SITE_URL'] ?? ''), '/');
-        $siteName    = class_exists('Env') ? Env::get('SITE_NAME', 'HayabusaPress') : ($_ENV['SITE_NAME'] ?? 'HayabusaPress');
-        $defaultLang = class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : ($_ENV['SITE_DEFAULT_LANG'] ?? 'en');
+        $siteUrl     = rtrim(Env::get('SITE_URL', ''), '/');
+        $siteName    = Env::get('SITE_NAME', 'HayabusaPress');
+        $defaultLang = Env::get('SITE_DEFAULT_LANG', 'en');
 
         $feedBase = ($lang === $defaultLang) ? '' : "/{$lang}";
         $feedDir  = PUBLIC_PATH . $feedBase;
@@ -197,7 +197,7 @@ class FeedCompiler
         array $posts, array $cats, string $lang, string $siteUrl, string $title,
         string $homeUrl, string $selfBase, string $fileBase, string $feedId
     ): void {
-        $fullContent = class_exists('Env') ? Env::bool('FEED_FULL_CONTENT', false) : filter_var($_ENV['FEED_FULL_CONTENT'] ?? 'false', FILTER_VALIDATE_BOOLEAN);
+        $fullContent = Env::bool('FEED_FULL_CONTENT', false);
         $updated = !empty($posts)
             ? self::toRfc3339($posts[0]['updated_at'])
             : self::toRfc3339(date('Y-m-d H:i:s'));
@@ -223,9 +223,10 @@ class FeedCompiler
             return;
         }
 
-        $locales = class_exists('HbpLocale')
-            ? HbpLocale::getAvailableContentLocales()
-            : [(class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : 'ja') => 'default'];
+        // Loaded here rather than guarded by class_exists(): with the guard, a caller that had not
+        // loaded it would silently rebuild the default language's feeds only.
+        require_once __DIR__ . '/Locale.php';
+        $locales = HbpLocale::getAvailableContentLocales() ?: [Env::get('SITE_DEFAULT_LANG', 'en') => 'default'];
 
         foreach (array_keys($locales) as $lang) {
             self::compile($lang);
@@ -247,7 +248,7 @@ class FeedCompiler
         string $updated,
         bool   $fullContent
     ): string {
-        $defaultLang = class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : 'ja';
+        $defaultLang = Env::get('SITE_DEFAULT_LANG', 'en');
         $selfHref    = htmlspecialchars($selfUrl, ENT_XML1);
         $homeHref    = htmlspecialchars($homeUrl, ENT_XML1);
         $siteTitle   = htmlspecialchars($siteName, ENT_XML1);
@@ -305,7 +306,7 @@ class FeedCompiler
         string $updated,
         bool   $fullContent
     ): string {
-        $defaultLang = class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : 'ja';
+        $defaultLang = Env::get('SITE_DEFAULT_LANG', 'en');
         $selfHref    = htmlspecialchars($selfUrl, ENT_XML1);
         $homeLink    = htmlspecialchars($homeUrl, ENT_XML1);
         $siteTitle   = htmlspecialchars($siteName, ENT_XML1);
@@ -365,7 +366,7 @@ class FeedCompiler
         string $selfUrl,
         bool   $fullContent
     ): string {
-        $defaultLang = class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : 'ja';
+        $defaultLang = Env::get('SITE_DEFAULT_LANG', 'en');
         $items = [];
         foreach ($posts as $post) {
             $url  = self::buildPostUrl($siteUrl, $post['slug'], $lang, $defaultLang);
@@ -416,9 +417,7 @@ class FeedCompiler
 
     private static function isEnabled(): bool
     {
-        return class_exists('Env')
-            ? Env::bool('FEED_ENABLED', true)
-            : filter_var($_ENV['FEED_ENABLED'] ?? 'true', FILTER_VALIDATE_BOOLEAN);
+        return Env::bool('FEED_ENABLED', true);
     }
 
     private static function clampItemCount(int $n): int
@@ -460,7 +459,7 @@ class FeedCompiler
      */
     private static function toRfc3339(string $datetime): string
     {
-        $tz = class_exists('Env') ? Env::get('APP_TIMEZONE', 'UTC') : ($_ENV['APP_TIMEZONE'] ?? 'UTC');
+        $tz = Env::get('APP_TIMEZONE', 'UTC');
 
         try {
             $dt = new DateTimeImmutable($datetime, new DateTimeZone('UTC'));
