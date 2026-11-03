@@ -54,6 +54,8 @@ class SiteFileCompiler
             return false;
         }
 
+        self::ensureRobots();   // robots.txt points at the sitemap; see ensureRobots()
+
         $siteUrl     = rtrim(class_exists('Env') ? Env::get('SITE_URL', '') : ($_ENV['SITE_URL'] ?? ''), '/');
         $defaultLang = class_exists('Env') ? Env::get('SITE_DEFAULT_LANG', 'en') : ($_ENV['SITE_DEFAULT_LANG'] ?? 'en');
         $now         = date('Y-m-d');
@@ -336,6 +338,33 @@ class SiteFileCompiler
     public static function writeRobots(string $content): void
     {
         file_put_contents(PUBLIC_PATH . '/robots.txt', $content, LOCK_EX);
+    }
+
+    /**
+     * Write the default robots.txt when there is none. An existing file is the operator's (the
+     * SEO screen writes it) and is never replaced, even when it is empty.
+     *
+     * robots.txt is served by the web server as a static file, with no fallback to PHP, so a
+     * missing file is a 404: crawlers then see no Disallow for the admin path or /go/ and no
+     * Sitemap line. Called on every full sitemap build (system:init, the maintenance screen,
+     * the installer, and saves once the sitemap throttle allows), so a deleted file comes back.
+     *
+     * @return bool true when the default was written
+     */
+    public static function ensureRobots(): bool
+    {
+        $path = PUBLIC_PATH . '/robots.txt';
+        if (is_file($path)) {
+            return false;
+        }
+        // 'x' fails when another request created it in the meantime: theirs stands.
+        $fh = @fopen($path, 'x');
+        if ($fh === false) {
+            return false;
+        }
+        fwrite($fh, self::defaultRobots());
+        fclose($fh);
+        return true;
     }
 
     public static function defaultRobots(): string

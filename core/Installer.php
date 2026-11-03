@@ -655,6 +655,15 @@ ENV,
         require_once __DIR__ . '/SiteDenylistCompiler.php';
         SiteDenylistCompiler::compile();
 
+        // sitemap.xml and the default robots.txt (static files: without them both are a 404)
+        require_once __DIR__ . '/SiteFileCompiler.php';
+        try {
+            SiteFileCompiler::compileSitemap(true);
+        } catch (Throwable $e) {
+            // Not fatal: system:init or the maintenance screen builds them later
+            error_log('[HBP INSTALL] sitemap/robots.txt: ' . $e->getMessage());
+        }
+
         // generate Atom/RSS feeds (when FEED_ENABLED=true)
         $feedCompilerPath = __DIR__ . '/FeedCompiler.php';
         if (file_exists($feedCompilerPath)) {

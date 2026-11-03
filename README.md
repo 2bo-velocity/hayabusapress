@@ -183,6 +183,9 @@ Upgrading to **1.7.0** (`V001007000`) needs only steps 3 and 4: `db:migrate` add
 table and two columns to `series` (no series is in a collection until you add one), and nothing has to
 be backfilled.
 
+Upgrading to **1.7.1** changes no schema (`V001007000` stays): run step 4 (`system:init`) only. A site
+with no `robots.txt` gets the default one; an existing file is kept.
+
 #### Without SSH
 
 Upload the new files over FTP, then open **Admin → Maintenance → Upgrade**. It walks through the same
