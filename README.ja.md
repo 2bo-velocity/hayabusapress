@@ -79,7 +79,7 @@ WordPress の「重さ・セキュリティの緩さ・積み上がった技術�
 | **zip-slip安全インストーラ** | `PluginInstaller` が全ZIPエントリを検証し、シンボリックリンク＋zip爆弾を拒否、任意で Ed25519 署名を強制（`manifest.json` の `"files"` で全ファイルを保証）。 |
 | **確認してから適用するプラグイン・テーマの更新** | 新しい版はいったん取り込み、確認（ファイルの差分・PHP の構文エラー・コードがしていること）を経てから適用する。インストール済みの版は退避して1回の操作で戻せ、途中で中断された更新は修復できる。 |
 | **改ざん検知** | プラグインのファイルを最後に承認したときの状態と、本体のファイルをリリースに付いてくる一覧（`core/release.files.php`）と、管理画面へのログイン時と再構築のたびに比べる（リクエストごとには行わない）。 |
-| **デュアルIPブロックリスト** | `blocked_ips` テーブルが POST型スパムをブロック。`SITE_IP_DENYLIST` はコンパイル済み配列でページ閲覧をブロック — DBヒットゼロ。 |
+| **デュアルIPブロックリスト** | `blocked_ips` テーブルが POST型スパムをブロック。`SITE_IP_DENYLIST` はコンパイル済み配列でページ閲覧をブロック — DBヒットゼロ。コメント・お問い合わせ・検索結果のページは IP ごとに回数を制限（`COMMENT_RATE_LIMIT` / `CONTACT_RATE_LIMIT` / `SEARCH_RATE_LIMIT`）。検索の回数はファイルで数えるので、大量の検索が DB への書き込みに変わることはありません。 |
 | **Atom 1.0 + RSS 2.0 + JSON Feed** | 言語別の事前コンパイルフィード（`feed.atom.xml`・`feed.rss.xml`・`feed.json`。`FEED_FORMAT` で選ぶ）。記事公開時に生成 — 配信時DBゼロ。全 `<head>` に autodiscovery `<link>`。 |
 | **予約公開** | `status='scheduled'` ＋ `published_at`（UTC）。擬似cron（既定・**FPC高速パスへの影響ゼロ**＝整数1回比較）、OS cron、手動 `/cron` エンドポイントで発火。`published_at` が投稿日時の単一の真実。 |
 | **サイトマップインデックス** | サイト規模が大きくなると `sitemaps/posts-N.xml`（5万URLチャンク）へ自動分割。 |
@@ -184,6 +184,8 @@ php core/cli.php system:init && php core/cli.php plugins:rebuild
 **1.8.0** はスキーマを変えません（`V001007000` のまま）。手順4（`system:init`）だけです。`system:init` がページキャッシュも空にするので、直後のアクセスで作り直されます。
 
 **1.9.0**（`V001009000`）は手順3と4だけです。`db:migrate` が `posts` に1列（`structured_data`。プラグインが使うまでは空）を足し、`system:init` が、テーブルが増えた同梱プラグイン（`hbp-contact` の受信箱）を有効にしていればそのテーブルを作ります。
+
+**1.9.1** はスキーマを変えません（`V001009000` のまま）。手順4（`system:init`）だけです。nginx では、`deploy/nginx.sample.conf` の `add_header X-Content-Type-Options nosniff always;` の行を自分の設定に写してください（Apache は同梱の `public/.htaccess` から読みます）。Cloudflare などのプロキシの後ろでは `TRUSTED_PROXIES` が設定されているか確かめてください。検索に IP ごとの回数制限（`SEARCH_RATE_LIMIT`）が入りました。
 
 #### SSH が無い場合
 

@@ -1304,6 +1304,31 @@ class AdminPostController
         return (int)DB::lastInsertId();
     }
 
+    /**
+     * Uploadable files: extension => the content types finfo may report for it. The extension and the
+     * content have to agree (a PDF named .csv, or a PNG named .pdf, is refused): the file is later
+     * served by the web server according to its extension alone.
+     */
+    public const UPLOAD_TYPES = [
+        'jpg'  => ['image/jpeg'],
+        'jpeg' => ['image/jpeg'],
+        'png'  => ['image/png'],
+        'gif'  => ['image/gif'],
+        'webp' => ['image/webp'],
+        'pdf'  => ['application/pdf'],
+        'csv'  => ['text/csv'],
+    ];
+
+    /** The image extensions of UPLOAD_TYPES (re-encoded with GD). */
+    public const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
+    /** Whether $ext is one of $allowedExts and finfo's $mime is a content type of that extension. */
+    public static function uploadTypeMatches(string $ext, string $mime, array $allowedExts): bool
+    {
+        return in_array($ext, $allowedExts, true)
+            && in_array($mime, self::UPLOAD_TYPES[$ext] ?? [], true);
+    }
+
     /** Media upload handling (if there is no post_id, auto-generate an empty draft and return its id) */
     public static function uploadMedia(int $postId, array $file): array
     {
@@ -1327,21 +1352,16 @@ class AdminPostController
             throw new RuntimeException(HbpLocale::t('err_invalid_upload', 'Invalid upload.'));
         }
 
-        $imageMime = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        $imageExt  = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-        $allowedMime = array_merge($imageMime, ['application/pdf', 'text/csv']);
-        $allowedExt  = array_merge($imageExt, ['pdf', 'csv']);
-
         $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
         // MIME validation via finfo (anti extension spoofing)
         $finfo = new finfo(FILEINFO_MIME_TYPE);
-        $mime  = $finfo->file($file['tmp_name']);
+        $mime  = (string)$finfo->file($file['tmp_name']);
 
-        if (!in_array($ext, $allowedExt, true) || !in_array($mime, $allowedMime, true)) {
+        if (!self::uploadTypeMatches($ext, $mime, array_keys(self::UPLOAD_TYPES))) {
             throw new RuntimeException(HbpLocale::t('err_file_type_not_allowed', 'This file type is not allowed.'));
         }
 
-        $isImage = in_array($mime, $imageMime, true);
+        $isImage = in_array($ext, self::IMAGE_EXTS, true);
 
         // if post_id is undetermined (during new creation), auto-generate an empty draft and link to its id.
         //       Even if an id already exists, generate similarly if the row does not exist (prevents orphan attachments).

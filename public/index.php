@@ -622,6 +622,30 @@ function handleSearch(array $resolve, array $common, ?string $fpcKey, int $pageS
         return;
     }
 
+    // Result pages are the only public GET that reaches the database, so they are the one a flood
+    // of requests can turn into database load. Count them per IP in files (no database write).
+    require_once CORE_PATH . '/RequestRate.php';
+    $retryAfter = RequestRate::limited('search', AccessControl::clientIp(), 'SEARCH_RATE_LIMIT', '30/60');
+    if ($retryAfter !== null) {
+        http_response_code(429);
+        header('Retry-After: ' . $retryAfter);
+        header('X-Robots-Tag: noindex, follow');
+        renderWithFpc(null, 'search', array_merge($common, [
+            'sidebarRight' => $sidebarRight,
+            'canonical'    => '',
+            'searched'     => false,
+            'rateLimited'  => true,
+            'query'        => PostSearch::normalize($rawQuery),
+            'posts'        => [],
+            'page'         => 1,
+            'totalPages'   => 1,
+            'hasNext'      => false,
+            'tooShort'     => false,
+            'minChars'     => PostSearch::minChars(),
+        ]));
+        return;
+    }
+
     $page   = isset($_GET['page']) ? (int)$_GET['page'] : 1;
     $result = PostSearch::search($rawQuery, $lang, $page, $pageSize);
 

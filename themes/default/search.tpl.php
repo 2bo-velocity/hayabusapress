@@ -27,6 +27,10 @@ $pageBase   = $formAction . '?q=' . rawurlencode($query);
     </form>
 </div>
 
+{% if ($rateLimited ?? false) %}
+<p class="hbp-empty">{@ search_rate_limited @}</p>
+{% endif %}
+
 {% if ($tooShort ?? false) %}
 <p class="hbp-empty"><?php echo htmlspecialchars(sprintf($__['search_too_short'] ?? 'Please enter at least %d characters.', (int)($minChars ?? 2)), ENT_QUOTES, 'UTF-8'); ?></p>
 {% endif %}

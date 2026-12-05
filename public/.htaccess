@@ -7,6 +7,14 @@ RewriteRule ^(storage|core|plugins|themes)/ - [F,L]
 # Never run PHP below the directories HBP writes files into (theme assets, media, feeds, sitemaps)
 RewriteRule ^(assets|feeds|sitemaps)/.*\.(php[0-9]*|phtml|phar)$ - [F,L]
 
+# Static files (media, theme assets, feeds) are served without PHP, so PHP's nosniff header does not
+# reach them: tell browsers to trust their Content-Type instead of guessing from the content.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(?i:jpe?g|png|gif|webp|ico|svg|pdf|csv|txt|css|js|json|xml|woff2?|ttf|otf)$">
+        Header set X-Content-Type-Options "nosniff"
+    </FilesMatch>
+</IfModule>
+
 # Let existing files and directories through untouched
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d

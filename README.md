@@ -79,7 +79,7 @@ Every design decision answers one question: *can we pre-compute this so the fron
 | **zip-slip-safe installer** | `PluginInstaller` validates every ZIP entry, blocks symlinks + zip-bombs, optionally enforces Ed25519 signatures (covering every file through `manifest.json` `"files"`). |
 | **Reviewed plugin & theme updates** | A new version is staged, reviewed (file diff, PHP syntax errors, what the code does) and only then applied. The installed version is kept for a one-step roll back; an interrupted update can be repaired. |
 | **Change detection** | Plugin files are compared with their last approved state and the core files with the release's own list (`core/release.files.php`), at admin login and on rebuilds — never per request. |
-| **Dual IP blocklist** | `blocked_ips` table blocks POST-type spam. `SITE_IP_DENYLIST` blocks page views via compiled array — zero DB hit. |
+| **Dual IP blocklist** | `blocked_ips` table blocks POST-type spam. `SITE_IP_DENYLIST` blocks page views via compiled array — zero DB hit. Comments, contact messages and search result pages are limited per IP (`COMMENT_RATE_LIMIT` / `CONTACT_RATE_LIMIT` / `SEARCH_RATE_LIMIT`); the search counter lives in files, so a flood of searches never turns into database writes. |
 | **Atom 1.0 + RSS 2.0 + JSON Feed** | Pre-compiled per-language feeds (`feed.atom.xml`, `feed.rss.xml`, `feed.json` — chosen by `FEED_FORMAT`). Generated at post publish — zero DB on serving. Autodiscovery `<link>` in every `<head>`. |
 | **Scheduled publishing** | `status='scheduled'` + `published_at` (UTC). Fires via pseudo-cron (default, **zero impact on the FPC fast path** — one integer compare), OS cron, or a manual `/cron` endpoint. `published_at` is the single source of truth for post date. |
 | **Sitemap index** | Auto-splits into `sitemaps/posts-N.xml` (50 k URL chunks) when site grows large. |
@@ -192,6 +192,11 @@ also empties the page cache, so the first visits afterwards rebuild it.
 Upgrading to **1.9.0** (`V001009000`) needs only steps 3 and 4: `db:migrate` adds one column to `posts`
 (`structured_data`, empty until a plugin fills it), and `system:init` creates the tables of the bundled
 plugins that gained some (the `hbp-contact` inbox), if they are active.
+
+Upgrading to **1.9.1** changes no schema (`V001009000` stays): run step 4 (`system:init`) only. On nginx,
+copy the `add_header X-Content-Type-Options nosniff always;` lines of `deploy/nginx.sample.conf` into
+your configuration (Apache reads them from the bundled `public/.htaccess`). Behind Cloudflare or another
+proxy, make sure `TRUSTED_PROXIES` is set: search is now limited per IP (`SEARCH_RATE_LIMIT`).
 
 #### Without SSH
 

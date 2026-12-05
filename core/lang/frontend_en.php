@@ -55,6 +55,7 @@ return [
     'search_results_heading' => 'Search results for “%s”',
     'search_no_results'      => 'No articles matched “%s”.',
     'search_too_short'       => 'Please enter a search term of at least %d characters.',
+    'search_rate_limited'    => 'Too many searches in a short time. Please wait a minute and try again.',
 
     'back_home'              => '← Back to Home',
 

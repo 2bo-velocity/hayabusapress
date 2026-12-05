@@ -229,14 +229,12 @@ class AdminUserController
             throw new RuntimeException(HbpLocale::t('err_invalid_upload', 'Invalid upload.'));
         }
 
-        $allowedMime = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        $allowedExt  = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-
         $ext   = strtolower(pathinfo($file['name'] ?? '', PATHINFO_EXTENSION));
         $finfo = new finfo(FILEINFO_MIME_TYPE);
-        $mime  = $finfo->file($file['tmp_name']);
+        $mime  = (string)$finfo->file($file['tmp_name']);
 
-        if (!in_array($ext, $allowedExt, true) || !in_array($mime, $allowedMime, true)) {
+        // The extension and the content must agree (see AdminPostController::UPLOAD_TYPES)
+        if (!AdminPostController::uploadTypeMatches($ext, $mime, AdminPostController::IMAGE_EXTS)) {
             throw new RuntimeException(HbpLocale::t('err_image_type_not_allowed', 'This image format is not allowed.'));
         }
 

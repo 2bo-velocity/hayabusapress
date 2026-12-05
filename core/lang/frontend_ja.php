@@ -55,6 +55,7 @@ return [
     'search_results_heading' => '「%s」の検索結果',
     'search_no_results'      => '「%s」に一致する記事は見つかりませんでした。',
     'search_too_short'       => '検索語は %d 文字以上で入力してください。',
+    'search_rate_limited'    => '短い時間に検索が続いたため、いったん止めています。少し待ってからもう一度お試しください。',
 
     'back_home'              => '← ホームへ戻る',
 

@@ -16,6 +16,8 @@ public/assets/themes/*
 storage/logs/*.log
 # Click counts of managed links (LINK_CLICK_COUNT)
 storage/clicks/
+# Per-IP request counters of public routes (SEARCH_RATE_LIMIT)
+storage/rate/
 # Plugin installation state (1.6.0): what is applied, the kept previous versions, interrupted operations
 storage/plugins/state.php
 storage/plugins/installed.php
