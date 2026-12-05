@@ -198,6 +198,8 @@ copy the `add_header X-Content-Type-Options nosniff always;` lines of `deploy/ng
 your configuration (Apache reads them from the bundled `public/.htaccess`). Behind Cloudflare or another
 proxy, make sure `TRUSTED_PROXIES` is set: search is now limited per IP (`SEARCH_RATE_LIMIT`).
 
+Upgrading to **1.9.2** changes no schema (`V001009000` stays): run step 4 (`system:init`) only.
+
 #### Without SSH
 
 Upload the new files over FTP, then open **Admin → Maintenance → Upgrade**. It walks through the same

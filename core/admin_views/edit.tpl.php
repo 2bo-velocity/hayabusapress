@@ -36,6 +36,11 @@ $selTags   = $selected_tags ?? [];
         <?= str_replace(':slugs', htmlspecialchars(str_replace(',', ', ', (string)$_GET['card_missing']), ENT_QUOTES, 'UTF-8'), '{@ card_missing @}') ?>
     </div>
     <?php endif; ?>
+    <?php if (!empty($_GET['block_missing']) && preg_match('/^[a-z0-9,-]+$/', (string)$_GET['block_missing'])): ?>
+    <div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 text-sm">
+        <?= str_replace(':slugs', htmlspecialchars(str_replace(',', ', ', (string)$_GET['block_missing']), ENT_QUOTES, 'UTF-8'), '{@ block_missing @}') ?>
+    </div>
+    <?php endif; ?>
     {% if $_GET['sponsor_hint'] %}
     <div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 text-sm">
         {@ sponsored_missing_hint @}
@@ -533,7 +538,16 @@ function switchTab(tab) {
         if (typeRadio) fd.append('type', typeRadio.value);
         fetch('/' + adminPath + '/preview', { method: 'POST', body: fd })
             .then(function(r) { return r.json(); })
-            .then(function(d) { preview.innerHTML = d.success ? d.html : (msgError + ': ' + (d.message || '')); })
+            .then(function(d) {
+                preview.innerHTML = d.success ? d.html : (msgError + ': ' + (d.message || ''));
+                // Missing post cards / blocks: shown above the preview, as text (slugs come from the body)
+                (d.warnings || []).slice().reverse().forEach(function(w) {
+                    var note = document.createElement('div');
+                    note.className = 'mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 text-sm';
+                    note.textContent = w;
+                    preview.insertBefore(note, preview.firstChild);
+                });
+            })
             .catch(function() { preview.innerHTML = '<p class="text-rose-500 text-sm">' + msgError + '</p>'; });
     }
 }

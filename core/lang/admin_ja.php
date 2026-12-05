@@ -389,6 +389,7 @@ return [
     'insert_box_title'        => 'まとめ',
     'insert_container_body'   => '本文',
     'card_missing'            => '次の記事カードは、公開済みの記事が見つからないため出力していません：:slugs',
+    'block_missing'           => '次のブロックは、この記事の言語に存在しないため何も表示されません：:slugs',
     'speakers'                => '話者',
     'speakers_hint'           => '吹き出しの話者です。記事に「:::say スラッグ」〜「:::」と書きます。吹き出しは記事の保存時に焼き込むので、名前や画像を変えたら php core/cli.php posts:recompile を実行してください。',
     'speaker_new'             => '新しい話者',

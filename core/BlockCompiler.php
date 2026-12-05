@@ -56,6 +56,35 @@ class BlockCompiler
         if (!str_contains($html, '<!--hbp:block:')) {
             return $html;
         }
+        $byLang = self::loaded()[$lang] ?? [];
+        return (string)preg_replace_callback(
+            '/<!--hbp:block:([a-z0-9-]+)-->/',
+            static fn(array $m): string => $byLang[$m[1]] ?? '',
+            $html
+        );
+    }
+
+    /**
+     * The slugs of the block markers in $html that have no block in $lang: they expand to nothing.
+     * For the editor's warnings (preview and after saving); the public side never asks.
+     *
+     * @return string[]
+     */
+    public static function missing(string $html, string $lang): array
+    {
+        if (!preg_match_all('/<!--hbp:block:([a-z0-9-]+)-->/', $html, $m)) {
+            return [];
+        }
+        $byLang = self::loaded()[$lang] ?? [];
+        return array_values(array_unique(array_filter(
+            $m[1],
+            static fn(string $slug): bool => !isset($byLang[$slug])
+        )));
+    }
+
+    /** The compiled blocks (language => slug => HTML), compiled first if the cache is missing. */
+    private static function loaded(): array
+    {
         if (self::$blocks === null) {
             if (!is_file(self::CACHE_FILE)) {
                 self::compile();   // Auto-Healing
@@ -63,11 +92,6 @@ class BlockCompiler
             $data = is_file(self::CACHE_FILE) ? require self::CACHE_FILE : [];
             self::$blocks = is_array($data) ? $data : [];
         }
-        $byLang = self::$blocks[$lang] ?? [];
-        return (string)preg_replace_callback(
-            '/<!--hbp:block:([a-z0-9-]+)-->/',
-            static fn(array $m): string => $byLang[$m[1]] ?? '',
-            $html
-        );
+        return self::$blocks;
     }
 }

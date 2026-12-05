@@ -389,6 +389,7 @@ return [
     'insert_box_title'        => 'Summary',
     'insert_container_body'   => 'Text',
     'card_missing'            => 'These post cards point to no published post and were left out: :slugs',
+    'block_missing'           => 'These blocks do not exist in this post\'s language and show nothing: :slugs',
     'speakers'                => 'Speakers',
     'speakers_hint'           => 'People for speech bubbles: write ":::say slug" ... ":::" in a post. Bubbles are baked when a post is saved; run php core/cli.php posts:recompile after changing a name or picture.',
     'speaker_new'             => 'New speaker',

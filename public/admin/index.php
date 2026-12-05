@@ -210,10 +210,20 @@ if ($subPath === '/preview' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'id'               => (int)($_POST['post_id'] ?? 0),
         'type'             => ($_POST['type'] ?? '') === 'page' ? 'page' : 'post',
     ]);
+    // What the author would otherwise only find out after saving (or on the public page): post cards
+    // that found no published post, and blocks that do not exist in the post's language.
+    $warnings = [];
+    if ($cards = MarkdownCompiler::missingCards()) {
+        $warnings[] = HbpLocale::t('card_missing', 'These post cards point to no published post and were left out: :slugs', ['slugs' => implode(', ', $cards)]);
+    }
     // Show reusable blocks in place, as the public page will (the marker itself renders as nothing)
     if (str_contains($html, '<!--hbp:block:')) {
         require_once CORE_PATH . '/BlockCompiler.php';
-        $html = BlockCompiler::expand($html, (string)($_POST['lang'] ?? Env::get('SITE_DEFAULT_LANG', 'en')));
+        $blockLang = (string)($_POST['lang'] ?? Env::get('SITE_DEFAULT_LANG', 'en'));
+        if ($blocks = BlockCompiler::missing($html, $blockLang)) {
+            $warnings[] = HbpLocale::t('block_missing', "These blocks do not exist in this post's language and show nothing: :slugs", ['slugs' => implode(', ', $blocks)]);
+        }
+        $html = BlockCompiler::expand($html, $blockLang);
     }
 
     // Rewrite draft images (exist in storage/upload = unpublished) to the management delivery URL.
@@ -230,7 +240,7 @@ if ($subPath === '/preview' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     );
 
     header('Content-Type: application/json');
-    echo json_encode(['success' => true, 'html' => $html]);
+    echo json_encode(['success' => true, 'html' => $html, 'warnings' => $warnings]);
     exit;
 }
 
@@ -984,6 +994,15 @@ function handleAdminPostSave(array $common, string $adminPath): void
         $missing = MarkdownCompiler::missingCards();
         if ($missing) {
             $hint .= '&card_missing=' . rawurlencode(implode(',', $missing));
+        }
+        // Blocks ({{ block:slug }}) that do not exist in the post's language expand to nothing
+        $savedRow = DB::fetchOne('SELECT content_html, lang FROM posts WHERE id = ?', [(int)$id]);
+        if ($savedRow !== false && str_contains((string)$savedRow['content_html'], '<!--hbp:block:')) {
+            require_once CORE_PATH . '/BlockCompiler.php';
+            $missingBlocks = BlockCompiler::missing((string)$savedRow['content_html'], (string)$savedRow['lang']);
+            if ($missingBlocks) {
+                $hint .= '&block_missing=' . rawurlencode(implode(',', $missingBlocks));
+            }
         }
         // The chosen series was of another language, so the post was saved outside any series
         if (AdminPostController::seriesDropped()) {

@@ -187,6 +187,8 @@ php core/cli.php system:init && php core/cli.php plugins:rebuild
 
 **1.9.1** はスキーマを変えません（`V001009000` のまま）。手順4（`system:init`）だけです。nginx では、`deploy/nginx.sample.conf` の `add_header X-Content-Type-Options nosniff always;` の行を自分の設定に写してください（Apache は同梱の `public/.htaccess` から読みます）。Cloudflare などのプロキシの後ろでは `TRUSTED_PROXIES` が設定されているか確かめてください。検索に IP ごとの回数制限（`SEARCH_RATE_LIMIT`）が入りました。
 
+**1.9.2** はスキーマを変えません（`V001009000` のまま）。手順4（`system:init`）だけです。
+
 #### SSH が無い場合
 
 新しいファイルを FTP でアップロードしてから、**管理画面 → メンテナンス → アップグレード**を開きます。同じ手順をブラウザで順に進めます。
