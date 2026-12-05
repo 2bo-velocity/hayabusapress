@@ -13,6 +13,10 @@
         <dd>{% if $review['current'] %}{{ $review['current']['version'] }} → {% endif %}<strong>{{ $review['version'] }}</strong>{% if !$review['current'] %} <span class="text-slate-500">{@ plugin_review_new @}</span>{% endif %}</dd>
         <dt class="text-slate-500">{@ plugin_review_author @}</dt>
         <dd>{% if $review['current'] && $review['current']['author'] !== $review['author'] %}{{ $review['current']['author'] }} → {% endif %}{{ $review['author'] }}</dd>
+        {% if $review['requires_label'] ?? '' %}
+        <dt class="text-slate-500">{@ plugin_requires @}</dt>
+        <dd>{{ $review['requires_label'] }}</dd>
+        {% endif %}
         <dt class="text-slate-500">{@ plugin_review_license @}</dt>
         <dd>{{ $review['license'] !== '' ? $review['license'] : '—' }}</dd>
         <dt class="text-slate-500">{@ plugin_review_signature @}</dt>
@@ -25,6 +29,13 @@
         <dd>{% if $review['source'] === 'incoming' %}plugins/_incoming/{{ $review['id'] }}/{% else %}ZIP{% endif %} · {{ $review['created_at'] }}</dd>
     </dl>
 </div>
+
+{% if $review['unmet'] ?? '' %}
+<div class="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-sm text-rose-700 dark:text-rose-200">
+    <p class="font-medium mb-1">{@ plugin_review_requires @}</p>
+    <p>{{ $review['unmet'] }}</p>
+</div>
+{% endif %}
 
 {% if $review['syntax_errors'] %}
 <div class="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-sm text-rose-700 dark:text-rose-200">
@@ -74,7 +85,7 @@
     </details>
 </div>
 
-{% if !$review['syntax_errors'] %}
+{% if !$review['syntax_errors'] && !($review['unmet'] ?? '') %}
 {% if $installGate['open'] %}
 {% include 'admin/_reauth' %}
 <form method="post" action="/{{ $adminPath }}/plugin/apply" class="mb-4 bg-white dark:bg-slate-950 border border-slate-100 dark:border-slate-800 rounded-2xl p-4 space-y-3">

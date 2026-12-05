@@ -16,7 +16,13 @@ declare(strict_types=1);
  *
  * Static page snippets ("snippets": {"head": ..., "body_end": ...}) are concatenated into
  * plugin_snippets.cache.php at the same time. Themes print them with snippet(), so they are baked
- * into the full-page cache and cost nothing per request.
+ * into the full-page cache and cost nothing per request. A slot names either a file of the plugin
+ * or (1.10.0) a method that returns the snippet: the method runs here, never on a public page.
+ *
+ * A manifest may say which HayabusaPress and PHP it needs ("requires": {"hbp": "1.10.0"}). A plugin
+ * whose needs are not met cannot be activated, and an active one is not compiled. Keys, types and
+ * slots this version does not know are reported (they used to be ignored without a word, so a
+ * plugin written for a newer HayabusaPress silently lost a feature).
  */
 class PluginManager
 {
@@ -44,6 +50,20 @@ class PluginManager
     public const SNIPPET_SLOTS   = ['head', 'body_end'];
     /** Upper bound per snippet file: a snippet is a fragment, not a page. */
     private const SNIPPET_MAX_BYTES = 65536;
+    /**
+     * The last good output of each generated snippet: plugin => slot => HTML. When a method fails
+     * (the database is down for a moment during system:init), its previous output is used instead
+     * of dropping the snippet and baking pages without it.
+     */
+    private const PARTS_CACHE    = STORAGE_PATH . '/cache/plugin_snippet_parts.cache.php';
+    /** The keys of manifest.json this version reads. Any other key is reported. */
+    public const MANIFEST_KEYS   = ['id', 'name', 'version', 'author', 'description', 'license', 'status',
+                                    'hooks', 'routes', 'page_template', 'template_route', 'snippets',
+                                    'admin_pages', 'content_classes', 'files', 'requires'];
+    /** What "requires" may name, with the value it is compared with. */
+    private const REQUIRES_KEYS  = ['hbp', 'php'];
+    /** A version in "requires": 1, 1.10 or 1.10.0. */
+    private const REQUIRES_RE    = '/^[0-9]+(?:\.[0-9]+){0,2}$/';
     /** Per-plugin state for the admin panel (compile warnings), keyed by directory name. */
     private const STATE_FILE     = STORAGE_PATH . '/plugins/state.php';
     /** The events the core and the bundled plugins fire. A hook on any other name never runs. */
@@ -76,6 +96,9 @@ class PluginManager
         $adminPages   = [];
         $adminMenu    = [];
         $classPrefix  = [];
+        $unmet        = [];
+        $previousParts = self::loadParts();
+        $parts        = [];
         self::$warnings = [];
         // Plugins whose files changed outside the admin panel and that the last check stopped
         // (a file that does not parse, or PLUGIN_MODIFIED_ACTION=disable). active.php is not touched:
@@ -100,6 +123,8 @@ class PluginManager
             }
 
             $isActive = in_array($name, $active, true) && !in_array($name, $stopped, true);
+            self::checkDeclarations($name, $meta);
+            $problems = self::requirementProblems($meta);
 
             $plugins[$name] = [
                 'id'            => $meta['id']            ?? $name,
@@ -117,13 +142,25 @@ class PluginManager
                 'snippets'      => $meta['snippets']       ?? [],
                 'admin_pages'   => $meta['admin_pages']    ?? [],
                 'content_classes' => $meta['content_classes'] ?? [],
+                'requires'      => self::requirementLabel($meta),
+                'requires_unmet' => $problems === [] ? '' : self::requirementMessage((string)($meta['name'] ?? $name), $problems),
             ];
 
             // Compile only enabled plugins
             if (!$isActive) continue;
 
+            // An enabled plugin this HayabusaPress or PHP is too old for (the core was put back to
+            // an older version, or the plugin was replaced over FTP): registered as nothing until
+            // the versions match. It stays enabled, so the next rebuild after an upgrade brings it back.
+            if ($problems !== []) {
+                $unmet[] = $name;
+                self::warn($name, 'pw_requires_unmet', ['need' => self::problemLabel($problems), 'have' => self::platformLabel()],
+                    'needs ' . self::problemLabel($problems) . ' -- not loaded.');
+                continue;
+            }
+
             // Hook compilation
-            foreach ($meta['hooks'] ?? [] as $eventName => $hookDef) {
+            foreach (is_array($meta['hooks'] ?? null) ? $meta['hooks'] : [] as $eventName => $hookDef) {
                 if (!in_array($eventName, self::EVENTS, true)) {
                     self::warn($name, 'pw_unknown_event', ['event' => $eventName], "hook '{$eventName}' is not an event HayabusaPress fires; it never runs.");
                 }
@@ -141,7 +178,7 @@ class PluginManager
             }
 
             // Static route compilation (from the routes declaration in manifest.json)
-            foreach ($meta['routes'] ?? [] as $routePath => $routeDef) {
+            foreach (is_array($meta['routes'] ?? null) ? $meta['routes'] : [] as $routePath => $routeDef) {
                 $absFile = self::resolveCodeFile($dir, $routeDef['file'] ?? '');
                 if ($absFile === null) {
                     continue;
@@ -189,16 +226,8 @@ class PluginManager
                 $classPrefix[$prefix] = true;
             }
 
-            // Static page snippets (read now, so nothing is touched at request time)
-            foreach ((array)($meta['snippets'] ?? []) as $slot => $relFile) {
-                if (!isset($snippets[$slot]) || !is_string($relFile)) {
-                    continue;
-                }
-                $html = self::readSnippet($dir, $relFile);
-                if ($html !== null) {
-                    $snippets[$slot][] = $html;
-                }
-            }
+            // Page snippets (read or generated now, so nothing is touched at request time)
+            self::collectSnippets($name, $dir, $meta, $snippets, $previousParts, $parts);
         }
 
         // Sort each event's hooks by ascending priority
@@ -230,9 +259,311 @@ class PluginManager
             HtmlSanitizer::forgetPluginClasses();
         }
 
+        self::writeParts($parts);
         self::compileSnippets($snippets);
-        self::compileLanguagePacks($active);
+        self::compileLanguagePacks(array_values(array_diff($active, $unmet)));
         self::writeState();
+    }
+
+    /**
+     * Rebuild the page snippets only, for a plugin that has just saved a setting its generated
+     * snippet depends on. Cheaper than rebuildCache(), which also recompiles the language packs and
+     * so clears every compiled view. Produces exactly what rebuildCache() would.
+     *
+     * When the snippets changed, every cached page and the CSP are refreshed (as for a change of
+     * the menus or the SEO settings).
+     *
+     * @return bool whether the snippets changed
+     */
+    public static function recompileSnippets(): bool
+    {
+        require_once CORE_PATH . '/Integrity.php';
+        $active  = self::loadActive();
+        $stopped = Integrity::disabledPlugins();
+        $snippets = array_fill_keys(self::SNIPPET_SLOTS, []);
+        $previousParts = self::loadParts();
+        $parts   = [];
+        self::$warnings = [];
+
+        foreach (glob(self::PLUGINS_DIR . '/*/manifest.json') ?: [] as $manifestFile) {
+            $dir  = dirname($manifestFile);
+            $name = basename($dir);
+            if ($name[0] === '_' || !in_array($name, $active, true) || in_array($name, $stopped, true)) {
+                continue;
+            }
+            $meta = json_decode((string)file_get_contents($manifestFile), true);
+            if (!is_array($meta) || self::requirementProblems($meta) !== []) {
+                continue;   // the last full rebuild reported it
+            }
+            self::collectSnippets($name, $dir, $meta, $snippets, $previousParts, $parts);
+        }
+
+        self::writeParts($parts);
+        $changed = self::compileSnippets($snippets);
+        self::mergeSnippetWarnings();
+        return $changed;
+    }
+
+    // ----------------------------------------------------------------
+    // Requirements ("requires") and declaration checks (1.10.0)
+    // ----------------------------------------------------------------
+
+    /**
+     * What a manifest's "requires" asks for that this site does not have.
+     * Values that are not a version are reported by checkDeclarations() and not compared here.
+     *
+     * @return list<array{what: string, need: string, have: string}>
+     */
+    public static function requirementProblems(array $meta): array
+    {
+        $req = $meta['requires'] ?? null;
+        if (!is_array($req)) {
+            return [];
+        }
+        $have = self::platform();
+        $out  = [];
+        foreach (self::REQUIRES_KEYS as $what) {
+            $need = $req[$what] ?? null;
+            if (is_string($need) && preg_match(self::REQUIRES_RE, $need) === 1 && version_compare($have[$what], $need, '<')) {
+                $out[] = ['what' => $what, 'need' => $need, 'have' => $have[$what]];
+            }
+        }
+        return $out;
+    }
+
+    /** The message that explains why a plugin cannot run here, in the viewer's language. */
+    public static function requirementMessage(string $plugin, array $problems): string
+    {
+        return HbpLocale::t('err_plugin_requires', ':plugin needs :need (this site has :have).',
+            ['plugin' => $plugin, 'need' => self::problemLabel($problems), 'have' => self::platformLabel()]);
+    }
+
+    /** "HayabusaPress 1.10.0+, PHP 8.1+" for a manifest's "requires", or '' when it asks for nothing. */
+    public static function requirementLabel(array $meta): string
+    {
+        $req = is_array($meta['requires'] ?? null) ? $meta['requires'] : [];
+        $out = [];
+        foreach (self::REQUIRES_KEYS as $what) {
+            if (is_string($req[$what] ?? null) && preg_match(self::REQUIRES_RE, $req[$what]) === 1) {
+                $out[] = self::productName($what) . ' ' . $req[$what] . '+';
+            }
+        }
+        return implode(', ', $out);
+    }
+
+    /** @return array<string,string> what => the version this site runs */
+    private static function platform(): array
+    {
+        require_once CORE_PATH . '/Version.php';
+        return ['hbp' => HbpVersion::VERSION, 'php' => PHP_VERSION];
+    }
+
+    private static function productName(string $what): string
+    {
+        return $what === 'hbp' ? 'HayabusaPress' : 'PHP';
+    }
+
+    private static function problemLabel(array $problems): string
+    {
+        return implode(', ', array_map(static fn(array $p): string => self::productName($p['what']) . ' ' . $p['need'], $problems));
+    }
+
+    private static function platformLabel(): string
+    {
+        $have = self::platform();
+        return 'HayabusaPress ' . $have['hbp'] . ', PHP ' . $have['php'];
+    }
+
+    /**
+     * Report what this version does not understand in a manifest: unknown keys (often a feature
+     * of a newer HayabusaPress), values of the wrong type, unknown snippet slots and unreadable
+     * "requires". Only warns: what is registered and what is skipped do not change.
+     */
+    private static function checkDeclarations(string $name, array $meta): void
+    {
+        foreach (array_keys($meta) as $key) {
+            if (!in_array($key, self::MANIFEST_KEYS, true)) {
+                self::warn($name, 'pw_unknown_key', ['key' => (string)$key], "manifest key '{$key}' is not one this version of HayabusaPress reads -- ignored.");
+            }
+        }
+
+        // key => what it must be (objects and lists are both PHP arrays once decoded)
+        $types = ['id' => 'string', 'name' => 'string', 'version' => 'string', 'author' => 'string',
+                  'description' => 'string', 'license' => 'string', 'status' => 'string',
+                  'page_template' => 'string', 'template_route' => 'object', 'hooks' => 'object',
+                  'routes' => 'object', 'snippets' => 'object', 'admin_pages' => 'list',
+                  'content_classes' => 'list', 'files' => 'object', 'requires' => 'object'];
+        foreach ($types as $key => $type) {
+            if (array_key_exists($key, $meta) && !self::isType($meta[$key], $type)) {
+                self::warn($name, 'pw_bad_type', ['key' => $key, 'type' => $type], "manifest key '{$key}' must be a {$type} -- ignored.");
+            }
+        }
+        foreach (['hooks', 'routes'] as $key) {
+            foreach (is_array($meta[$key] ?? null) ? $meta[$key] : [] as $entry => $def) {
+                if (!is_array($def)) {
+                    self::warn($name, 'pw_bad_type', ['key' => $key . '.' . $entry, 'type' => 'object'], "manifest key '{$key}.{$entry}' must be an object -- ignored.");
+                }
+            }
+        }
+
+        foreach (is_array($meta['snippets'] ?? null) ? $meta['snippets'] : [] as $slot => $def) {
+            if (!in_array($slot, self::SNIPPET_SLOTS, true)) {
+                self::warn($name, 'pw_unknown_slot', ['slot' => (string)$slot, 'slots' => implode(', ', self::SNIPPET_SLOTS)], "snippet slot '{$slot}' is not one this version knows -- ignored.");
+            } elseif (!is_string($def) && !is_array($def)) {
+                self::warn($name, 'pw_bad_type', ['key' => 'snippets.' . $slot, 'type' => 'file or method'], "snippet '{$slot}' must be a file name or a method -- ignored.");
+            }
+        }
+
+        if (is_array($meta['requires'] ?? null)) {
+            foreach ($meta['requires'] as $what => $need) {
+                if (!in_array($what, self::REQUIRES_KEYS, true)) {
+                    self::warn($name, 'pw_requires_key', ['key' => (string)$what], "requires.{$what} is not something this version can check -- ignored.");
+                } elseif (!is_string($need) || preg_match(self::REQUIRES_RE, $need) !== 1) {
+                    self::warn($name, 'pw_requires_invalid', ['key' => $what, 'value' => is_scalar($need) ? (string)$need : ''], "requires.{$what} is not a version such as 1.10.0 -- not checked.");
+                }
+            }
+        }
+    }
+
+    private static function isType(mixed $value, string $type): bool
+    {
+        return match ($type) {
+            'string' => is_string($value),
+            'object' => is_array($value) && ($value === [] || array_keys($value) !== range(0, count($value) - 1)),
+            'list'   => is_array($value) && ($value === [] || array_keys($value) === range(0, count($value) - 1)),
+            default  => true,
+        };
+    }
+
+    // ----------------------------------------------------------------
+    // Page snippets: files and generated (1.10.0)
+    // ----------------------------------------------------------------
+
+    /**
+     * Add one plugin's snippets to $bySlot, in the order of its declaration.
+     *
+     * @param array<string,string[]>               $bySlot   snippets per slot (in/out)
+     * @param array<string,array<string,string>>   $previous last good generated output
+     * @param array<string,array<string,string>>   $parts    generated output of this run (out)
+     */
+    private static function collectSnippets(string $name, string $dir, array $meta, array &$bySlot, array $previous, array &$parts): void
+    {
+        $decl = $meta['snippets'] ?? [];
+        if (!is_array($decl)) {
+            return;
+        }
+        foreach ($decl as $slot => $def) {
+            if (!isset($bySlot[$slot])) {
+                continue;   // reported by checkDeclarations()
+            }
+            if (is_string($def)) {
+                $html = self::readSnippet($dir, $def);
+                if ($html !== null) {
+                    $bySlot[$slot][] = $html;
+                }
+            } elseif (is_array($def)) {
+                $html = self::generateSnippet($name, $dir, (string)$slot, $def, $previous[$name][$slot] ?? null);
+                if ($html !== null) {
+                    $parts[$name][$slot] = $html;
+                    if ($html !== '') {
+                        $bySlot[$slot][] = $html;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Run a snippet method: public static function x(string $slot): string.
+     *
+     * A declaration that cannot work (a file outside the plugin, a missing class or method) gives no
+     * snippet. A method that throws, returns something other than a string, or returns too much
+     * gives its previous output, so a passing failure does not strip the snippet from every page.
+     *
+     * @return string|null the snippet ('' = none), or null when there is nothing to use
+     */
+    private static function generateSnippet(string $name, string $dir, string $slot, array $def, ?string $previous): ?string
+    {
+        $file   = self::resolveCodeFile($dir, $def['file'] ?? '');
+        $class  = $def['class']  ?? '';
+        $method = $def['method'] ?? '';
+        if ($file === null) {
+            return null;
+        }
+        if (!is_string($class) || !is_string($method) || $class === '' || $method === '') {
+            self::warn($name, 'pw_snippet_method', ['slot' => $slot], "snippet '{$slot}' names no class and method -- skipped.");
+            return null;
+        }
+
+        $failed = static function (string $why) use ($name, $slot, $previous): ?string {
+            $why = class_exists('PluginErrors') ? PluginErrors::clean($why) : $why;
+            if ($previous !== null) {
+                self::warn($name, 'pw_snippet_failed_kept', ['slot' => $slot, 'message' => $why], "snippet '{$slot}' could not be generated ({$why}) -- the previous one is used.");
+            } else {
+                self::warn($name, 'pw_snippet_failed', ['slot' => $slot, 'message' => $why], "snippet '{$slot}' could not be generated ({$why}) -- none is used.");
+            }
+            return $previous;
+        };
+
+        ob_start();
+        try {
+            require_once $file;
+            if (!class_exists($class, false) || !method_exists($class, $method)) {
+                self::warn($name, 'pw_snippet_method', ['slot' => $slot], "snippet '{$slot}': {$class}::{$method} does not exist -- skipped.");
+                return null;
+            }
+            $out = $class::$method($slot);
+        } catch (Throwable $e) {
+            return $failed($e->getMessage());
+        } finally {
+            ob_end_clean();   // anything the method printed is not the snippet
+        }
+
+        if (!is_string($out)) {
+            return $failed('returned ' . get_debug_type($out) . ', not a string');
+        }
+        $out = trim(str_replace(["\r\n", "\r"], "\n", $out));
+        if (strlen($out) > self::SNIPPET_MAX_BYTES) {
+            return $failed('larger than ' . self::SNIPPET_MAX_BYTES . ' bytes');
+        }
+        return $out;
+    }
+
+    /** @return array<string,array<string,string>> */
+    private static function loadParts(): array
+    {
+        $data = is_file(self::PARTS_CACHE) ? @include self::PARTS_CACHE : [];
+        return is_array($data) ? $data : [];
+    }
+
+    private static function writeParts(array $parts): void
+    {
+        if ($parts === [] && !is_file(self::PARTS_CACHE)) {
+            return;
+        }
+        self::writeCache(self::PARTS_CACHE, 'HBP Generated Snippets (last good output)', var_export($parts, true));
+    }
+
+    /**
+     * After recompileSnippets(): replace the snippet warnings in state.php with this run's and keep
+     * the rest of what the last full rebuild found.
+     */
+    private static function mergeSnippetWarnings(): void
+    {
+        $state = self::state();
+        foreach ($state as $plugin => $st) {
+            $state[$plugin]['warnings'] = array_values(array_filter($st['warnings'] ?? [],
+                static fn(array $w): bool => !str_starts_with((string)$w[0], 'pw_snippet')));
+        }
+        foreach (self::$warnings as $plugin => $list) {
+            foreach ($list as $w) {
+                if (!in_array($w, $state[$plugin]['warnings'] ?? [], true)) {
+                    $state[$plugin]['warnings'][] = $w;
+                }
+            }
+        }
+        $state = array_filter($state, static fn(array $st): bool => ($st['warnings'] ?? []) !== []);
+        self::writeCache(self::STATE_FILE, 'HBP Plugin State', var_export($state, true));
     }
 
     /**
@@ -446,8 +777,9 @@ class PluginManager
      * snippets and the CSP carries the old hashes, so both are refreshed here.
      *
      * @param array<string,string[]> $bySlot snippets per slot, in plugin directory order
+     * @return bool whether the output changed
      */
-    private static function compileSnippets(array $bySlot): void
+    private static function compileSnippets(array $bySlot): bool
     {
         $new = [];
         foreach (self::SNIPPET_SLOTS as $slot) {
@@ -464,12 +796,13 @@ class PluginManager
         self::$snippets = $new;
 
         if ($old === $new) {
-            return;
+            return false;
         }
         require_once CORE_PATH . '/CacheManager.php';
         require_once CORE_PATH . '/SecurityHeaderCompiler.php';
         CacheManager::purgeAll();
         SecurityHeaderCompiler::compile();
+        return true;
     }
 
     /**
@@ -634,6 +967,11 @@ class PluginManager
      */
     public static function activate(string $dirName): void
     {
+        // A plugin that needs a newer HayabusaPress or PHP is refused before its install SQL runs
+        $meta = json_decode((string)@file_get_contents(self::PLUGINS_DIR . '/' . basename($dirName) . '/manifest.json'), true);
+        if (is_array($meta) && ($problems = self::requirementProblems($meta)) !== []) {
+            throw new RuntimeException(self::requirementMessage((string)($meta['name'] ?? $dirName), $problems));
+        }
         self::runLifecycleSql($dirName, 'install');
         // Activating is approving the files as they are now
         require_once CORE_PATH . '/Integrity.php';

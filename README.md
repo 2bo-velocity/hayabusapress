@@ -75,7 +75,7 @@ Every design decision answers one question: *can we pre-compute this so the fron
 | **Super User** | Highest-privilege admin authenticated via `.env` only — never stored in DB. A DB wipe cannot lock you out. |
 | **Role-based access control** | Static RBAC matrix (`permissions.php`, zero DB queries). 4 staff roles (Administrator / Editor / Author / Contributor) + Super User, mapped across 18 fine-grained permissions (posts, comments, media, taxonomy, navigation, blocks, templates, links, maintenance, IP, plugins, themes, users, settings). |
 | **Native TOTP 2FA** | RFC 6238-compliant. Replay prevention (`tfa_last_step`), 5-strike session destruction, time-step reuse detection. |
-| **Manifest-based plugins** | `manifest.json` declares hooks. Hook registry pre-compiled and priority-sorted. No full plugin load per request. Static HTML snippets for `<head>` and the end of `<body>` are baked into the page cache — zero runtime cost. Plugins can add their own admin pages and menu entries (`admin_pages`), guarded by an existing permission. |
+| **Manifest-based plugins** | `manifest.json` declares hooks. Hook registry pre-compiled and priority-sorted. No full plugin load per request. Static HTML snippets for `<head>` and the end of `<body>` are baked into the page cache — zero runtime cost. Plugins can add their own admin pages and menu entries (`admin_pages`), guarded by an existing permission. A snippet can also be generated from the plugin's settings when snippets are built, and a manifest can say which HayabusaPress and PHP it needs (`requires`). |
 | **zip-slip-safe installer** | `PluginInstaller` validates every ZIP entry, blocks symlinks + zip-bombs, optionally enforces Ed25519 signatures (covering every file through `manifest.json` `"files"`). |
 | **Reviewed plugin & theme updates** | A new version is staged, reviewed (file diff, PHP syntax errors, what the code does) and only then applied. The installed version is kept for a one-step roll back; an interrupted update can be repaired. |
 | **Change detection** | Plugin files are compared with their last approved state and the core files with the release's own list (`core/release.files.php`), at admin login and on rebuilds — never per request. |
@@ -199,6 +199,10 @@ your configuration (Apache reads them from the bundled `public/.htaccess`). Behi
 proxy, make sure `TRUSTED_PROXIES` is set: search is now limited per IP (`SEARCH_RATE_LIMIT`).
 
 Upgrading to **1.9.2** changes no schema (`V001009000` stays): run step 4 (`system:init`) only.
+
+Upgrading to **1.10.0** changes no schema (`V001009000` stays): run step 4 (`system:init`) only. The
+plugins screen may now show warnings for manifest keys this version does not read; nothing else about
+those plugins changes.
 
 #### Without SSH
 

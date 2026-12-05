@@ -6,7 +6,8 @@
 
 {% if $_GET['done'] %}<div class="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 text-sm">{@ maintenance_done @}</div>{% endif %}
 
-<p class="text-sm text-slate-500 dark:text-slate-400 mb-6 max-w-2xl">{@ maintenance_desc @}</p>
+<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 max-w-2xl">{@ maintenance_desc @}</p>
+<p class="text-sm text-slate-500 dark:text-slate-400 mb-6">{@ maintenance_version @}: <code>{{ HbpVersion::VERSION }}</code> · PHP <code>{{ PHP_VERSION }}</code></p>
 
 <div class="space-y-3 max-w-2xl">
 

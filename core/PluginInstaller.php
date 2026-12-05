@@ -240,6 +240,10 @@ class PluginInstaller
             'active'        => PluginManager::isActive($id),
             'signature'     => $signature,
             'syntax_errors' => self::syntaxErrors($stageDir),
+            // "requires" this site does not meet (1.10.0): the version is shown and cannot be applied
+            'unmet'         => ($unmet = PluginManager::requirementProblems($manifest)) === [] ? ''
+                               : PluginManager::requirementMessage((string)($manifest['name'] ?? $id), $unmet),
+            'requires_label' => PluginManager::requirementLabel($manifest),
             // What the code does (a guide, never a block): new findings since the running version marked
             'scan'          => PluginScanner::markNew(PluginScanner::scan($stageDir, $manifest),
                                    $hasCurrent ? PluginScanner::scan($current, $curManifest) : []),
@@ -293,6 +297,11 @@ class PluginInstaller
             }
             if ($review['syntax_errors'] !== []) {
                 throw new RuntimeException(HbpLocale::t('err_review_syntax', 'It has PHP syntax errors and cannot be applied.'));
+            }
+            // Checked again here, not taken from the review: the site may have changed since
+            $staged = json_decode((string)@file_get_contents($stage . '/manifest.json'), true);
+            if (is_array($staged) && ($unmet = PluginManager::requirementProblems($staged)) !== []) {
+                throw new RuntimeException(PluginManager::requirementMessage((string)($staged['name'] ?? $id), $unmet));
             }
             $missing = array_diff($review['requires'], $consents);
             if ($missing !== []) {

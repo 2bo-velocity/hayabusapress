@@ -30,6 +30,7 @@ require_once CORE_PATH . '/Locale.php';
 require_once CORE_PATH . '/Gate.php';
 require_once CORE_PATH . '/AuthorCompiler.php';
 require_once CORE_PATH . '/Schema.php';
+require_once CORE_PATH . '/Version.php';
 require_once CORE_PATH . '/Migrator.php';
 require_once CORE_PATH . '/Media.php';
 require_once CORE_PATH . '/Format.php';
@@ -601,6 +602,12 @@ function cmd_plugins_apply(string $id, array $opts): void
         echo "      ! {$f['rule']} {$f['file']}:{$f['line']} {$f['detail']}\n";
     }
 
+    if (($r['unmet'] ?? '') !== '') {
+        echo "\n  {$r['unmet']}\n  This version cannot be applied.\n";
+        PluginInstaller::discard($token);
+        exit(1);
+    }
+
     if ($r['syntax_errors'] !== []) {
         echo "\n  PHP syntax errors: this version cannot be applied.\n";
         foreach ($r['syntax_errors'] as $e) {
@@ -697,6 +704,9 @@ function cmd_plugins_status(): void
 
     foreach ($plugins as $dir => $p) {
         printf("%-28s %-10s %s\n", $dir, 'v' . $p['version'], $p['active'] ? 'active' : 'inactive');
+        if (($p['requires'] ?? '') !== '') {
+            echo '    requires: ' . $p['requires'] . (($p['requires_unmet'] ?? '') !== '' ? ' -- NOT MET' : '') . "\n";
+        }
         foreach ($state[$dir]['warnings'] ?? [] as [$key, $params]) {
             echo '    warning: ' . HbpLocale::t($key, $key, $params) . "\n";
         }
@@ -936,6 +946,7 @@ function cmd_db_migrate(): void
 
 function cmd_db_status(): void
 {
+    echo 'HayabusaPress ' . HbpVersion::VERSION . ' (PHP ' . PHP_VERSION . ")\n";
     // environment diagnostics (run before the DB connection — results are visible even when the driver is missing)
     print_env_diagnostic();
     try {

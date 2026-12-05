@@ -37,7 +37,7 @@ plugins/
 | 3 | ページテンプレート | `page_template` ＋ `template_route` | 固定ページの本文を差し替える |
 | 4 | 専用テーブル | `database/install.{driver}.sql` | 有効化時に自分のテーブルを作る |
 | 5 | 言語パック | `lang/{code}.php` | `{plugin-id}.` 接頭辞つきのメッセージを辞書へ足す |
-| 6 | 静的ページ断片 | `snippets` | 公開ページの `<head>` 末尾と `</body>` 直前に固定のHTMLを置く |
+| 6 | 静的ページ断片 | `snippets` | 公開ページの `<head>` 末尾と `</body>` 直前に固定のHTMLを置く（ファイル、または断片を返すメソッド） |
 | 7 | 管理画面のページ | `admin_pages` | 管理画面に自分のページとサイドメニューを足す。権限は既存の権限名で指定する |
 
 ---
@@ -53,6 +53,7 @@ plugins/
     "description": "プラグインの説明。",
     "license": "AGPL-3.0-or-later",
     "status": "disabled",
+    "requires": { "hbp": "1.10.0" },
     "hooks": {
         "before_comment_create": {
             "file": "plugins/your-plugin-name/plugin.php",
@@ -82,7 +83,10 @@ plugins/
 | `hooks.*.priority` | △ | 実行優先度（数値が小さいほど先に実行。デフォルト `10`） |
 | `snippets` | △ | 静的ページ断片（下記）。キーは `head` / `body_end` |
 | `admin_pages` | △ | 管理画面のページ（下記） |
+| `requires` | △ | 動くのに要る最低の版（1.10.0〜）。`{"hbp": "1.10.0", "php": "8.1"}` のように、`hbp`（HayabusaPress）と `php` を書ける。足りないサイトでは有効化も更新の適用も止まり、理由が画面に出る。有効なまま足りなくなった（本体を古い版に戻した等）ときは読み込まれず、版が揃えば戻る。上限は書かない。**使っている機能が入った版を書くこと**（例：`admin_pages` と `content_classes` は 1.9.0、生成する断片と `requires` は 1.10.0）。1.9.x 以前の本体は `requires` を読まないので、そこでは止まらない |
 | `content_classes` | △ | 本文に残すクラス名の接頭辞（例 `["acme-"]`）。`content_render` で足した HTML の `class` は、サニタイザがコアの許可リストに無いものを消すので、自分の接頭辞をここで宣言する。小文字の英字で始まり英字・数字が続き `-` で終わる形。`hbp-` と `language-` は不可 |
+
+**この表に無いキー・違う型の値・知らない断片のスロットは、警告になる**（1.10.0〜。管理画面のプラグイン画面と `php core/cli.php plugins:status`）。登録の動きは変わらず、無視されることに気づけるようにするためのもの。新しい版で入ったキーを古い本体で使ったときもこの警告が出る（そのため `requires` を書く）。署名付きの配布物の `files` もこの表の一員として扱う。
 
 ---
 
@@ -105,6 +109,35 @@ plugins/
 - テーマが `PluginManager::snippet('head')` / `PluginManager::snippet('body_end')` を出力していないと、断片は出ない（同梱テーマは出力している）。
 - 独自ルートやページテンプレートで同梱テーマの `header` を使うページは、`$seoMeta = SeoCompiler::buildListMeta('ページ名', $canonical, $lang)` を渡すと、SEO 設定のタイトル書式・概要・OGP・パンくずの JSON-LD がそろう（渡さなければサイト名だけの `<title>`）。
 - 最小の例は `hbp-helloworld/snippets/head.html`（HTML コメントを1行置くだけ）。
+
+### 生成する断片（1.10.0〜）
+
+管理画面の設定によって断片の中身を変えたいときは、ファイルの代わりにメソッドを書く（フックと同じ形）。
+
+```json
+"snippets": {
+    "head": {
+        "file": "/plugins/your-plugin-name/plugin.php",
+        "class": "YourPluginClass",
+        "method": "headSnippet"
+    }
+},
+"requires": { "hbp": "1.10.0" }
+```
+
+```php
+public static function headSnippet(string $slot): string
+{
+    $id = DB::getInstance()->query('SELECT value FROM your_plugin_settings WHERE name = \'tracking_id\'')->fetchColumn();
+    return $id === false ? '' : '<meta name="your-plugin" content="' . htmlspecialchars((string)$id, ENT_QUOTES, 'UTF-8') . '">';
+}
+```
+
+- 呼ばれるのは断片を作るときだけ（`plugins:rebuild`・有効化・`system:init`・下の `recompileSnippets()`）。**公開ページでは呼ばれない**ので、ここで DB を引いても鉄則2に反しない（結果は FPC に焼かれる）。
+- 返した文字列がそのスロットの断片。空文字なら断片なし。メソッドが `echo` したものは捨てる。改行は LF に揃え、64 KiB を超えたら使わない。インラインの script/style の CSP ハッシュ・変わったときの全キャッシュの作り直しは、ファイルの断片と同じ。
+- **設定を保存したら `PluginManager::recompileSnippets()` を呼ぶ**（断片だけを作り直す。変わったら `true`）。`rebuildCache()` は言語パックも作り直して管理画面のテンプレートを全部消すので、設定の保存からは呼ばない。
+- 例外を投げた・文字列以外を返した・大きすぎたときは、**前回の断片をそのまま使い**、プラグイン画面に警告を出す（DB が一時的に落ちただけで、断片の無いページが焼かれないように）。`file` がプラグインの外・クラスやメソッドが無いときは、宣言の誤りとして断片なし。
+- 1.9.x 以前の本体はこの書き方を知らず、黙って断片を出さない。`requires` に `1.10.0` を書いて、そこでは有効化させないこと。
 
 ---
 
@@ -218,6 +251,8 @@ $config = DB::fetchOne("SELECT value FROM plugin_settings WHERE key='my_setting'
 // OK: .env または静的キャッシュファイルから読む
 $config = $_ENV['MY_PLUGIN_SETTING'] ?? 'default';
 ```
+
+公開ページに出す設定（解析タグの ID など）は、**生成する断片**で保存時に焼いておけば DB を引かずに済む（上の「生成する断片」）。
 
 ### 鉄則 3: グローバル汚染・コア書き換えの完全禁止
 

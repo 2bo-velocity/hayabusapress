@@ -81,7 +81,8 @@
                     {{ $plugin['name'] }}
                     {% if $plugin['page_template'] %}<span class="ml-1 align-middle text-xs bg-sky-50 dark:bg-sky-900/20 text-sky-600 px-2 py-0.5 rounded-full">{@ page_template @}</span>{% endif %}
                 </h4>
-                <p class="text-xs text-slate-500 mt-0.5">v{{ $plugin['version'] }} — {{ $plugin['author'] }}</p>
+                <p class="text-xs text-slate-500 mt-0.5">v{{ $plugin['version'] }} — {{ $plugin['author'] }}{% if $plugin['requires'] ?? '' %} · {@ plugin_requires @}: {{ $plugin['requires'] }}{% endif %}</p>
+                {% if $plugin['requires_unmet'] ?? '' %}<p class="text-xs text-rose-600 dark:text-rose-300 mt-0.5">{{ $plugin['requires_unmet'] }}</p>{% endif %}
                 <p class="text-sm text-slate-400 mt-1">{{ $plugin['description'] }}</p>
             </div>
             <div class="flex items-center gap-2">

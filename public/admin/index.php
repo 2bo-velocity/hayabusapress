@@ -65,6 +65,7 @@ require_once CORE_PATH . '/HtmlSanitizer.php';
 require_once CORE_PATH . '/AuthorCompiler.php';
 require_once CORE_PATH . '/TranslationCompiler.php';
 require_once CORE_PATH . '/Schema.php';      // M-series: SCHEMA_VERSION
+require_once CORE_PATH . '/Version.php';     // HbpVersion::VERSION (plugin requirements, shown in Maintenance)
 require_once CORE_PATH . '/Migrator.php';     // M-series: schema version drift detection
 
 $adminPath = Env::get('ADMIN_PATH', 'admin');
