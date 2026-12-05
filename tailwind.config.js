@@ -5,6 +5,7 @@ module.exports = {
     './core/admin_views/**/*.{tpl.php,php}',
     './plugins/*/plugin.php',
     './plugins/*/*.tpl.php',
+    './plugins/*/admin_views/*.tpl.php',
   ],
   theme: {
     extend: {},

@@ -8,12 +8,16 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/inbox.php';
+
 /**
  * HBP Contact Form Plugin
  *
  * A contact form that works as a static-page page template.
- * Does not INSERT into the DB at all; sends directly to .env's SUPER_USER_EMAIL via mb_send_mail().
- * Fires the before_contact_send event before sending, integrating automatically with hbp-antispam.
+ * An accepted message is stored in the inbox (contact_inquiries, see inbox.php) and, when a
+ * recipient is configured (CONTACT_MAIL_TO, by default SUPER_USER_EMAIL), sent by mb_send_mail() too.
+ * Fires the before_contact_send event first, integrating automatically with hbp-antispam: a listener
+ * that stops the request stops the storing as well.
  *
  * migrated to Env::get(), uses AccessControl::clientIp(), IpBlocklist integration
  */
@@ -123,20 +127,29 @@ class HbpContactPlugin
                 } elseif (!filter_var($inputEmail, FILTER_VALIDATE_EMAIL)) {
                     $error = $dict['hbp-contact.invalid_email'] ?? 'Invalid email address.';
                 } else {
-                    $siteName    = class_exists('Env') ? Env::get('SITE_NAME', 'HBP') : ($_ENV['SITE_NAME'] ?? 'HBP');
-                    $to          = class_exists('Env') ? Env::get('SUPER_USER_EMAIL', '') : ($_ENV['SUPER_USER_EMAIL'] ?? '');
-                    $mailFrom    = class_exists('Env') ? Env::get('MAIL_FROM', 'noreply@example.com') : 'noreply@example.com';
-                    $mailFromName = class_exists('Env') ? Env::get('MAIL_FROM_NAME', $siteName) : $siteName;
+                    // Store first: once the message is in the inbox it has been received, whether
+                    // or not the mail goes out (a failure is shown in the inbox, not to the visitor,
+                    // who would only send it again).
+                    $inquiryId = null;
+                    try {
+                        $inquiryId = HbpContactInbox::store($lang, $inputName, $inputEmail, $inputMessage, $clientIp);
+                    } catch (Throwable $e) {
+                        error_log('[HBP WARNING] hbp-contact: could not store the message: ' . $e->getMessage());
+                        if (class_exists('PluginErrors')) {
+                            PluginErrors::record('hbp-contact', 'inbox', $e->getMessage());
+                        }
+                    }
 
-                    // Mail header injection countermeasure: strip newlines
-                    $safeSubject     = str_replace(["\r", "\n"], '', '[' . $siteName . '] ' . ($dict['hbp-contact.title'] ?? 'Contact') . " from {$inputName}");
-                    $safeReplyTo     = str_replace(["\r", "\n"], '', $inputEmail);
-                    $safeFromName    = str_replace(["\r", "\n", '"'], '', $mailFromName);
-                    $body            = "Name: {$inputName}\nEmail: {$inputEmail}\n\n{$inputMessage}";
-                    // From uses MAIL_FROM (the sender is the site); Reply-To sets the inquirer's address
-                    $headers         = "From: \"{$safeFromName}\" <{$mailFrom}>\r\nReply-To: {$safeReplyTo}";
+                    $mailed = self::sendMail($dict, $inquiryId, $inputName, $inputEmail, $inputMessage);
+                    if ($inquiryId !== null) {
+                        try {
+                            HbpContactInbox::setMailStatus($inquiryId, $mailed);
+                        } catch (Throwable) {
+                            // the message is stored; only its mail status is unknown
+                        }
+                    }
 
-                    if ($to !== '' && mb_send_mail($to, $safeSubject, $body, $headers)) {
+                    if ($inquiryId !== null || $mailed === 'sent') {
                         $sent         = true;
                         $inputName    = '';
                         $inputEmail   = '';
@@ -166,5 +179,39 @@ class HbpContactPlugin
             'sent', 'error', 'inputName', 'inputEmail', 'inputMessage'
         ));
         exit;
+    }
+
+    /**
+     * Send the message to the configured recipients. Returns the inbox's mail status:
+     * 'sent', 'failed' (also when no address is valid), or 'skipped' when mail is off (CONTACT_MAIL_TO=none).
+     */
+    private static function sendMail(array $dict, ?int $inquiryId, string $name, string $email, string $message): string
+    {
+        if (HbpContactInbox::mailDisabled()) {
+            return 'skipped';
+        }
+        $to = HbpContactInbox::recipients();
+        if ($to === []) {
+            // Mail is wanted but there is nowhere valid to send it: show it, do not pass it off as "inbox only"
+            if (class_exists('PluginErrors')) {
+                PluginErrors::record('hbp-contact', 'mail', 'CONTACT_MAIL_TO (or SUPER_USER_EMAIL) has no valid address; the message was not mailed.');
+            }
+            return 'failed';
+        }
+        $siteName     = Env::get('SITE_NAME', 'HBP');
+        $mailFrom     = Env::get('MAIL_FROM', 'noreply@example.com');
+        $mailFromName = Env::get('MAIL_FROM_NAME', $siteName);
+
+        // Mail header injection countermeasure: strip newlines
+        $number       = $inquiryId !== null ? ' #' . $inquiryId : '';
+        $safeSubject  = str_replace(["\r", "\n"], '', '[' . $siteName . '] ' . ($dict['hbp-contact.title'] ?? 'Contact') . $number . " from {$name}");
+        $safeReplyTo  = str_replace(["\r", "\n"], '', $email);
+        $safeFromName = str_replace(["\r", "\n", '"'], '', $mailFromName);
+        // The inquiry number finds the message in the inbox. No admin URL: ADMIN_PATH stays out of mail.
+        $body         = ($inquiryId !== null ? "#{$inquiryId}\n" : '') . "Name: {$name}\nEmail: {$email}\n\n{$message}";
+        // From uses MAIL_FROM (the sender is the site); Reply-To sets the inquirer's address
+        $headers      = "From: \"{$safeFromName}\" <{$mailFrom}>\r\nReply-To: {$safeReplyTo}";
+
+        return mb_send_mail(implode(', ', $to), $safeSubject, $body, $headers) ? 'sent' : 'failed';
     }
 }

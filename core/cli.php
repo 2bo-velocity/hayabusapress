@@ -275,6 +275,10 @@ function cmd_init(): void
         echo "  FeedCompiler           [OK]\n";
     }
 
+    // Tables a newer version of an active plugin adds (install SQL is idempotent)
+    foreach (PluginManager::reinstallActiveSchemas() as $id => $message) {
+        echo "  [WARN] {$id}: install SQL failed: {$message}\n";
+    }
     PluginManager::rebuildCache();
     echo "  PluginManager          [OK]\n";
 

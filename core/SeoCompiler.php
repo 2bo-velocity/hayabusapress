@@ -75,6 +75,7 @@ class SeoCompiler
      */
     public static function excerpt(string $html, int $length = self::EXCERPT_LENGTH): string
     {
+        $html  = self::withoutAsides($html);
         $html  = preg_replace('#<nav class="hbp-toc".*?</nav>#s', ' ', $html) ?? $html;
         $html  = preg_replace('#<p class="hbp-sponsored-notice">.*?</p>#s', ' ', $html) ?? $html;
         $html  = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $html) ?? $html;
@@ -85,6 +86,23 @@ class SeoCompiler
             $plain = rtrim(mb_substr($plain, 0, $length)) . '…';
         }
         return $plain;
+    }
+
+    /**
+     * The body without its <aside> blocks: content beside the text, not of it (a plugin's product
+     * card, say), left out of the description and the character count. Innermost first, so an
+     * aside inside another goes too.
+     */
+    public static function withoutAsides(string $html): string
+    {
+        if (!str_contains($html, '<aside')) {
+            return $html;
+        }
+        do {
+            $before = $html;
+            $html   = preg_replace('#<aside\b(?:(?!<aside\b).)*?</aside>#is', ' ', $html) ?? $before;
+        } while ($html !== $before);
+        return $html;
     }
 
     /** The document title for a page named $name ('' = the site's top page). Not escaped. */
@@ -204,6 +222,15 @@ class SeoCompiler
             $page = ['@context' => 'https://schema.org', '@type' => 'WebPage', 'name' => (string)($post['title'] ?? ''), 'url' => $urlRaw, 'inLanguage' => $postLang];
             if ($descRaw !== '') $page['description'] = $descRaw;
             $html .= self::jsonLd($page);
+        }
+
+        // Structured data given by plugins' content_render filters at save time (validated and
+        // limited by MarkdownCompiler; "@context" is always schema.org)
+        $extra = json_decode((string)($post['structured_data'] ?? ''), true);
+        foreach (is_array($extra) ? $extra : [] as $item) {
+            if (is_array($item) && is_string($item['@type'] ?? null)) {
+                $html .= self::jsonLd(['@context' => 'https://schema.org'] + $item);
+            }
         }
 
         $crumbs = [[$siteNameRaw, $home]];

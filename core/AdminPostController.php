@@ -423,13 +423,20 @@ class AdminPostController
         // an unchanged body keeps the recorded trust, a changed one takes the saver's permission.
         require_once CORE_PATH . '/PostCompiler.php';
         $previous = $postId > 0
-            ? DB::fetchOne('SELECT content_markdown, raw_html_allowed, content_saved_by FROM posts WHERE id = ? LIMIT 1', [$postId])
+            ? DB::fetchOne('SELECT content_markdown, raw_html_allowed, content_saved_by, published_at FROM posts WHERE id = ? LIMIT 1', [$postId])
             : null;
         [$allowRawHtml, $contentSavedBy] = PostCompiler::trustForSave($previous ?: null, $markdown);
         require_once CORE_PATH . '/SeoCompiler.php';
+        // The publish date as it will be stored (worked out the same way below), for content_render
+        $renderPublishedAt = match ($status) {
+            'published' => ($previous ?: [])['published_at'] ?? gmdate('Y-m-d H:i:s'),
+            'scheduled' => $scheduledAt,
+            default     => null,
+        };
         // The table of contents and the sponsored notice are baked here too (options of the same pass)
         $contentHtml  = PostCompiler::render([
             'content_markdown' => $markdown,
+            'published_at'     => $renderPublishedAt,
             'raw_html_allowed' => $allowRawHtml,
             'show_toc'         => (bool)$showToc,
             'is_sponsored'     => (bool)$isSponsored,
@@ -437,6 +444,8 @@ class AdminPostController
             'id'               => $postId > 0 ? $postId : null,
             'type'             => $type,
         ]);
+        // Structured data the plugins' content_render filters gave (SeoCompiler::buildMeta prints it)
+        $structuredData = MarkdownCompiler::structuredData();
         // Description used when meta_description is left empty (SeoCompiler::buildMeta)
         $metaDescAuto = SeoCompiler::excerpt($contentHtml);
         $metaDescAuto = $metaDescAuto !== '' ? mb_substr($metaDescAuto, 0, 255) : null;
@@ -555,6 +564,8 @@ class AdminPostController
                 }
             }
         }
+
+        DB::execute('UPDATE posts SET structured_data = ? WHERE id = ?', [$structuredData, $postId]);
 
         // Old URL of a post that was public keeps working as a 301 (and a reused slug wins over a redirect)
         require_once CORE_PATH . '/RedirectCompiler.php';

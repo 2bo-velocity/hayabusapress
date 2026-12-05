@@ -45,7 +45,7 @@ class View
      */
     public static function resolveCurrentLocale(string $viewName = ''): string
     {
-        if (str_starts_with($viewName, 'admin/')) {
+        if (ViewCompiler::isAdminView($viewName)) {
             return $_SESSION['user_locale']
                 ?? (class_exists('Env') ? Env::get('SUPER_USER_LOCALE', 'en') : ($_ENV['SUPER_USER_LOCALE'] ?? 'en'));
         }
@@ -59,7 +59,7 @@ class View
 
     private static function getCachePath(string $viewName, string $locale): string
     {
-        $subDir    = str_starts_with($viewName, 'admin/') ? 'admin' : 'frontend';
+        $subDir    = ViewCompiler::isAdminView($viewName) ? 'admin' : 'frontend';
         $cacheName = md5($viewName) . '.cache.php';
         return STORAGE_PATH . '/cache/views/' . $subDir . '/' . $locale . '/' . $cacheName;
     }

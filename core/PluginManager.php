@@ -24,6 +24,17 @@ class PluginManager
     private const PLUGINS_CACHE  = STORAGE_PATH . '/cache/plugins.cache.php';
     private const HOOKS_CACHE    = STORAGE_PATH . '/cache/hooks.cache.php';
     private const ROUTES_CACHE   = STORAGE_PATH . '/cache/plugin_routes.cache.php';
+    /** Admin pages of enabled plugins (extension point #7): pages per plugin + the menu entries. */
+    private const ADMIN_CACHE    = STORAGE_PATH . '/cache/plugin_admin.cache.php';
+    /** An admin page's path inside the plugin's area: '/' or one segment. */
+    private const ADMIN_PATH_RE  = '#^/(?:[a-z0-9][a-z0-9-]*)?$#';
+    /**
+     * Class prefixes enabled plugins declared ("content_classes"): the sanitizer keeps class
+     * names starting with one of them in post bodies (HtmlSanitizer reads this file itself).
+     */
+    public const CONTENT_CACHE   = STORAGE_PATH . '/cache/plugin_content.cache.php';
+    /** A declared class prefix: a letter, letters/digits, ending with "-" ("catalog-"). */
+    private const CLASS_PREFIX_RE = '/^[a-z][a-z0-9]{1,30}-$/';
     private const PLUGINS_DIR    = ROOT_PATH    . '/plugins';
     /** Compiled plugin catalogs, one file per locale: plugin_lang_{code}.cache.php */
     private const LANG_CACHE_FMT = STORAGE_PATH . '/cache/plugin_lang_%s.cache.php';
@@ -62,6 +73,9 @@ class PluginManager
         $hooks        = [];
         $pluginRoutes = [];
         $snippets     = array_fill_keys(self::SNIPPET_SLOTS, []);
+        $adminPages   = [];
+        $adminMenu    = [];
+        $classPrefix  = [];
         self::$warnings = [];
         // Plugins whose files changed outside the admin panel and that the last check stopped
         // (a file that does not parse, or PLUGIN_MODIFIED_ACTION=disable). active.php is not touched:
@@ -101,6 +115,8 @@ class PluginManager
                 'routes'        => $meta['routes']         ?? [],
                 'page_template' => $meta['page_template']  ?? null,
                 'snippets'      => $meta['snippets']       ?? [],
+                'admin_pages'   => $meta['admin_pages']    ?? [],
+                'content_classes' => $meta['content_classes'] ?? [],
             ];
 
             // Compile only enabled plugins
@@ -156,6 +172,23 @@ class PluginManager
                 }
             }
 
+            // Admin pages (extension point #7)
+            [$pages, $menu] = self::compileAdminPages($name, $dir, $meta['admin_pages'] ?? []);
+            if ($pages !== []) {
+                $adminPages[$name] = $pages;
+            }
+            array_push($adminMenu, ...$menu);
+
+            // Class prefixes kept by the sanitizer in post bodies (for markup a content_render
+            // listener adds). Never the core's own ("hbp-") or the code-block hint ("language-").
+            foreach ((array)($meta['content_classes'] ?? []) as $prefix) {
+                if (!is_string($prefix) || preg_match(self::CLASS_PREFIX_RE, $prefix) !== 1 || in_array($prefix, ['hbp-', 'language-'], true)) {
+                    self::warn($name, 'pw_content_class', ['prefix' => is_string($prefix) ? $prefix : ''], 'content_classes: a prefix is letters and digits ending with "-", not "hbp-" -- ignored.');
+                    continue;
+                }
+                $classPrefix[$prefix] = true;
+            }
+
             // Static page snippets (read now, so nothing is touched at request time)
             foreach ((array)($meta['snippets'] ?? []) as $slot => $relFile) {
                 if (!isset($snippets[$slot]) || !is_string($relFile)) {
@@ -186,9 +219,130 @@ class PluginManager
         $export = var_export($pluginRoutes, true);
         self::writeCache(self::ROUTES_CACHE, 'HBP Plugin Routes', $export);
 
+        // plugin_admin.cache.php (admin pages + their menu entries: for the admin panel)
+        $export = var_export(['pages' => $adminPages, 'menu' => $adminMenu], true);
+        self::writeCache(self::ADMIN_CACHE, 'HBP Plugin Admin Pages', $export);
+
+        // plugin_content.cache.php (class prefixes for the sanitizer)
+        $export = var_export(array_keys($classPrefix), true);
+        self::writeCache(self::CONTENT_CACHE, 'HBP Plugin Content Classes', $export);
+        if (class_exists('HtmlSanitizer', false)) {
+            HtmlSanitizer::forgetPluginClasses();
+        }
+
         self::compileSnippets($snippets);
         self::compileLanguagePacks($active);
         self::writeState();
+    }
+
+    /**
+     * Validate one plugin's "admin_pages" declaration.
+     *
+     * Each page names a permission that already exists in the static matrix (a plugin cannot add
+     * one), a code file inside its own directory, and optionally a language key for the side menu.
+     * Anything else is skipped with a warning, as for hooks and routes.
+     *
+     * @return array{0: list<array<string,string>>, 1: list<array<string,string>>} pages, menu entries
+     */
+    private static function compileAdminPages(string $name, string $dir, mixed $decl): array
+    {
+        if (!is_array($decl) || $decl === []) {
+            return [[], []];
+        }
+        $permissions = array_keys((require CORE_PATH . '/permissions.php')['administrator'] ?? []);
+        $pages = [];
+        $menu  = [];
+        foreach ($decl as $def) {
+            $path = is_array($def) ? ($def['path'] ?? null) : null;
+            if (!is_string($path) || !preg_match(self::ADMIN_PATH_RE, $path)) {
+                self::warn($name, 'pw_admin_path', ['path' => is_string($path) ? $path : ''], 'admin page path must be "/" or "/{segment}" (a-z, 0-9, -) -- skipped.');
+                continue;
+            }
+            if (isset($pages[$path])) {
+                self::warn($name, 'pw_admin_duplicate', ['path' => $path], "admin page '{$path}' is declared twice -- the second was skipped.");
+                continue;
+            }
+            $permission = $def['permission'] ?? null;
+            if (!is_string($permission) || !in_array($permission, $permissions, true)) {
+                self::warn($name, 'pw_admin_permission', ['path' => $path, 'permission' => is_string($permission) ? $permission : ''], "admin page '{$path}' needs a permission from the core's permission table -- skipped.");
+                continue;
+            }
+            $absFile = self::resolveCodeFile($dir, $def['file'] ?? '');
+            if ($absFile === null) {
+                continue;
+            }
+            $pages[$path] = [
+                'path'       => $path,
+                'permission' => $permission,
+                'file'       => $absFile,
+                'class'      => (string)($def['class']  ?? ''),
+                'method'     => (string)($def['method'] ?? ''),
+            ];
+            $label = $def['menu'] ?? null;
+            if ($label === null) {
+                continue;   // a page without a menu entry (reached by links from the plugin's other pages)
+            }
+            if (!is_string($label) || !str_starts_with($label, $name . '.')) {
+                self::warn($name, 'pw_admin_menu', ['path' => $path], "admin page '{$path}': the menu label must be a language key starting with '{$name}.' -- no menu entry.");
+                continue;
+            }
+            $menu[] = ['plugin' => $name, 'path' => $path, 'label' => $label, 'permission' => $permission];
+        }
+        // Longest path first, so '/{segment}' is matched before '/'
+        uksort($pages, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        return [array_values($pages), $menu];
+    }
+
+    /**
+     * The admin page for a request under /{ADMIN_PATH}/ext/{plugin}, or null.
+     *
+     * @return array{page: array<string,string>, sub: string}|null the page and the rest of the path
+     *         after the page's own path ('/' when nothing is left)
+     */
+    public static function findAdminPage(string $plugin, string $rest): ?array
+    {
+        $pages = self::adminCache()['pages'][$plugin] ?? [];
+        $rest  = '/' . ltrim($rest, '/');
+        foreach ($pages as $page) {
+            $p = $page['path'];
+            if ($p === '/') {
+                return ['page' => $page, 'sub' => $rest];
+            }
+            if ($rest === $p || str_starts_with($rest, $p . '/')) {
+                return ['page' => $page, 'sub' => '/' . ltrim(substr($rest, strlen($p)), '/')];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Side-menu entries of enabled plugins' admin pages that the signed-in user may open.
+     *
+     * @return list<array{plugin:string,path:string,label:string,permission:string}>
+     */
+    public static function adminMenu(): array
+    {
+        $menu = [];
+        foreach (self::adminCache()['menu'] ?? [] as $entry) {
+            if (Gate::can($entry['permission'])) {
+                $menu[] = $entry;
+            }
+        }
+        return $menu;
+    }
+
+    /** plugin_admin.cache.php, memoized for the request. Auto-Healing if it is missing. */
+    private static function adminCache(): array
+    {
+        static $cache = null;
+        if ($cache === null) {
+            if (!is_file(self::ADMIN_CACHE)) {
+                self::rebuildCache();
+            }
+            $data  = is_file(self::ADMIN_CACHE) ? require self::ADMIN_CACHE : [];
+            $cache = is_array($data) ? $data : [];
+        }
+        return $cache;
     }
 
     /**
@@ -501,6 +655,36 @@ class PluginManager
     public static function installSql(string $dirName): void
     {
         self::runLifecycleSql($dirName, 'install');
+    }
+
+    /**
+     * Run the install SQL of every active plugin again (system:init, Maintenance -> plugins / all).
+     *
+     * Install SQL is required to be idempotent, so this only adds what a newer version of a plugin
+     * declares (a bundled plugin replaced by an upgrade of HayabusaPress, whose install SQL would
+     * otherwise run only when it is activated again). Plugins a file check stopped are skipped.
+     * A failure does not stop the others: it is recorded for the plugins screen and returned.
+     *
+     * @return array<string,string> plugin => error message, for the plugins that failed
+     */
+    public static function reinstallActiveSchemas(): array
+    {
+        require_once CORE_PATH . '/Integrity.php';
+        require_once CORE_PATH . '/PluginErrors.php';
+        $stopped = Integrity::disabledPlugins();
+        $failed  = [];
+        foreach (self::loadActive() as $id) {
+            if (in_array($id, $stopped, true) || !is_dir(self::PLUGINS_DIR . '/' . $id)) {
+                continue;
+            }
+            try {
+                self::runLifecycleSql($id, 'install');
+            } catch (Throwable $e) {
+                $failed[$id] = $e->getMessage();
+                PluginErrors::record($id, 'install_sql', $e->getMessage());
+            }
+        }
+        return $failed;
     }
 
     public static function deactivate(string $dirName): void

@@ -117,6 +117,55 @@ php core/cli.php tool:hash "新しいパスワード"  # Super User パスワー
 
 ---
 
+## Cloudflare を前段に置く場合のキャッシュ設定
+
+HBP は記事を編集すると自分のページキャッシュを破棄しますが、前段の CDN のキャッシュは破棄できません。
+HTML を CDN に保存させると、編集後も古いページが残ります。
+
+- **HTML はキャッシュしない。**「Cache Everything」のルールを作らないでください。
+- 画像・CSS・JS（`/assets/*`）は Cloudflare の標準の動きでキャッシュされます。
+- ページ・フィード・サイトマップ（HTML / JSON / XML）は Cloudflare の既定のキャッシュ対象外なので、ルールは不要です。
+- 動的な URL は、次の Cache Rule を **1つ** 作って **Bypass** にしてください。
+
+| パス | 理由 |
+|------|------|
+| `/<ADMIN_PATH>` とその配下 | 管理画面全体を CDN の対象外にするため |
+| `/page/<お問い合わせのスラッグ>` | `hbp-contact` を使う場合のみ。フォームは同じ URL へ POST し、ページに CSRF トークンを含むため |
+| `/comment_post` | コメントの送信先 |
+| `/search` | `?q=` 付きの結果は検索語ごとに変わるため |
+| `/go/*` | リンク管理の 302 転送。転送先の変更をすぐ反映するため |
+
+Cloudflare の管理画面の **Cache Rules** → **Create rule** で、次のように設定します。
+
+- **Rule name**: `HayabusaPress dynamic bypass`
+- **When incoming requests match**: **Custom filter expression** → **Edit expression** に次の式を入れる（`<ADMIN_PATH>` は `.env` の値に置き換える。お問い合わせフォームを使わない場合はその行を消す）
+
+  ```text
+  (http.request.uri.path eq "/<ADMIN_PATH>")
+  or (starts_with(http.request.uri.path, "/<ADMIN_PATH>/"))
+  or (http.request.uri.path eq "/page/<お問い合わせのスラッグ>")
+  or (http.request.uri.path eq "/comment_post")
+  or (http.request.uri.path eq "/search")
+  or (starts_with(http.request.uri.path, "/go/"))
+  ```
+
+- **Then** → **Cache eligibility**: **Bypass cache**
+- **Deploy** で有効にする
+
+効いているかは、次のコマンドを **2回** 実行して確かめます。`DYNAMIC` か `BYPASS` なら正しく、`MISS` や `HIT` はルールが効いていません。`curl -I`（HEAD）では正しく確かめられないので、GET で送ります。
+
+```bash
+curl -s -o /dev/null -D - "https://example.com/<ADMIN_PATH>/assets/admin.css" | grep -i '^cf-cache-status'
+```
+
+補足:
+
+- 毎リクエスト動くプラグインのルートや、既定以外の言語（`/en/search` のように言語が前に付く）を増やしたら、この式にも足してください。
+- `/install` はインストール後は使われないので入れていません。
+- Cloudflare の仕様は変わることがあります。設定するときに [Default cache behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/) と [Cache Rules](https://developers.cloudflare.com/cache/how-to/cache-rules/) を確認してください。
+
+---
+
 ## 参考リンク
 
 - 仕様書 第3.5節「共有レンタルサーバーへの配置」

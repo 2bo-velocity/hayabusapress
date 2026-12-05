@@ -1,7 +1,7 @@
 {
     "id": "hbp-badwords",
     "name": "HBP Static Badwords Filter",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "HBP Core Team",
     "description": "ランタイムDBクエリ0。保存時にコンパイルされた静的キーワード配列で、コメント・お問い合わせの荒らしを一網打尽にする超軽量検閲プラグイン。",
     "license": "AGPL-3.0-or-later",
@@ -19,5 +19,15 @@
             "method": "interceptRequest",
             "priority": 5
         }
-    }
+    },
+    "admin_pages": [
+        {
+            "path": "/",
+            "menu": "hbp-badwords.menu",
+            "permission": "plugin:manage",
+            "file": "/plugins/hbp-badwords/admin.php",
+            "class": "HbpBadwordsAdmin",
+            "method": "handle"
+        }
+    ]
 }

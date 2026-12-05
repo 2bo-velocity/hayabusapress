@@ -48,14 +48,14 @@ Every design decision answers one question: *can we pre-compute this so the fron
 | **Table of contents** | Per-post toggle. Built from H2/H3 at save time and inserted before the first H2 (needs at least two H2s). Heading ids are de-duplicated. |
 | **Reusable blocks** | Write a block once in **Admin → Blocks**, place it in any post with a line `{{ block:slug }}`. Posts keep only a marker; the block is expanded when the page cache is written, so editing a block updates every post that uses it immediately — no re-save. |
 | **Buttons** | A line `[[button:Label\|URL\|note]]` renders a call-to-action button with an optional note above it. Unsafe URL schemes are dropped. |
-| **Managed links (`/go/`)** | Register `alias → https://…` in **Admin → Links** and link to `/go/alias`. Served as a 302 from a compiled array — no DB query, no page cache. Only registered `https://` targets; responses carry `X-Robots-Tag: noindex, nofollow`, and the generated `robots.txt` disallows `/go/`. |
+| **Managed links (`/go/`)** | Register `alias → https://…` in **Admin → Links** and link to `/go/alias`. Served as a 302 from a compiled array — no DB query, no page cache. Only registered `https://` targets; responses carry `X-Robots-Tag: noindex, nofollow`, and the generated `robots.txt` disallows `/go/`. Optional click counts (`LINK_CLICK_COUNT=true`): one byte appended to a per-day file after the redirect, no database and nothing about the visitor; the admin shows this month, last month and a month's days. |
 | **Sponsored disclosure** | Per-post "contains promotional content" toggle: a notice is printed at the top of the body (text configurable via `SPONSORED_NOTICE_TEXT`) and external links get `rel="sponsored"`. Links to `/go/` always carry `rel="sponsored nofollow"`. |
 | **Publishing slots & schedule** | Declare the times you publish every day (e.g. `07:00, 12:00, 21:00`) in the SEO settings. The editor offers them as buttons plus a *next free slot* shortcut, and **Admin → Schedule** lays scheduled/published posts out as days × slots with free slots highlighted. Admin-only — nothing runs on public pages. |
 | **Titles, descriptions & slugs** | A page-title format (`{title} \| {site}`). An empty description is filled at save time with a ~120-character excerpt of the body (`meta_description_auto`; the TOC and sponsored notice are skipped). An empty slug is generated from the title, the date/time (`20261024-0700`) or the post ID (`p123`); a title with no ASCII left falls back to date/time. |
 | **Series** | An ordered run of ordinary posts — a serialized story, a tutorial in parts. Each post shows its series and chapter above the body and *previous / contents / next* below it; the series gets a table of contents at `/post/series/{slug}` (chapter headings, characters per post, ongoing / completed / on hiatus, an optional cover and its own feed; `SERIES_PAGE_SIZE` × `SERIES_FPC_DEPTH` = 10,000 posts by default). Posts keep their own URLs and every other feature. Neighbours are looked up when the page cache is written (a one-row index range each), and a change purges only the post, its old and new neighbours and the table of contents. Managed in **Admin → Series** (order and chapters) and on each post's edit screen. |
 | **Collections** | An ordered run of series, one level up — the parts of a larger story, the courses of a curriculum, the areas of a region. The collection gets a page at `/post/collection/{slug}` listing its series with a published post (cover, status, length); each table of contents links to the collection and to the previous / next series in it; each post names the collection before its series. A series belongs to at most one collection, of its own language. Everything public is read from `series.cache.php`, and a change purges only the collection page, its series' tables of contents, and — when the collection's name changes or a series moves in or out — that series' posts, one file each. Managed in **Admin → Collections** and on each series' screen. |
 | **Character count & reading time** | Counted at save time from the rendered body — ruby readings, code, the TOC and the sponsored notice are left out — and stored on the post (`char_count`, `reading_minutes`). CJK characters are timed by characters per minute and the rest by words per minute, added together, so mixed-language posts get a sensible figure (`READING_SPEED_CJK` / `READING_SPEED_WORDS`). The bundled theme prints "N min read" (`SHOW_READING_TIME`). |
-| **Structured data (JSON-LD)** | `BlogPosting` + `BreadcrumbList` on posts (with `isPartOf` and the series in the breadcrumbs for a post of a series), `CreativeWorkSeries` on a series' table of contents (with `isPartOf` and the collection in the breadcrumbs when it is in one), `CollectionPage` on a collection page, `WebPage` on pages, `WebSite` on the top page — built while the page cache is written. `application/ld+json` is a data block, so the CSP needs no hash for it. |
+| **Structured data (JSON-LD)** | `BlogPosting` + `BreadcrumbList` on posts (with `isPartOf` and the series in the breadcrumbs for a post of a series), `CreativeWorkSeries` on a series' table of contents (with `isPartOf` and the collection in the breadcrumbs when it is in one), `CollectionPage` on a collection page, `WebPage` on pages, `WebSite` on the top page — built while the page cache is written. `application/ld+json` is a data block, so the CSP needs no hash for it. Plugins can add their own schema.org objects when a post is saved (`content_render`); they are stored with the post and printed the same way. |
 | **Distribution feeds** | JSON Feed 1.1 (`/feed.json`) next to Atom/RSS, and per-category and per-series feeds (`/feeds/{lang}/category/{slug}.*`, `/feeds/{lang}/series/{slug}.*`) for categories and series with *feed* switched on. JSON items carry `_hbp.share_text`: a social-post text you type, or one generated at save time from title + description + the category's hashtags and sized to **X's weighted count** (CJK = 2, URL = 23) with room left for the link. |
 | **301 for renamed slugs** | Changing the slug of a published post keeps the old one; `/post/{old}` answers 301 to the current URL from a compiled array (no DB, never cached). Chains collapse, and a slug reused by another post wins over the redirect. |
 | **Post templates** | Starting points for new posts (title, body, category, tags, layout, TOC, sponsored flag; `{date}` → today). Using one **copies** it — editing the template later changes no existing post. |
@@ -75,7 +75,7 @@ Every design decision answers one question: *can we pre-compute this so the fron
 | **Super User** | Highest-privilege admin authenticated via `.env` only — never stored in DB. A DB wipe cannot lock you out. |
 | **Role-based access control** | Static RBAC matrix (`permissions.php`, zero DB queries). 4 staff roles (Administrator / Editor / Author / Contributor) + Super User, mapped across 18 fine-grained permissions (posts, comments, media, taxonomy, navigation, blocks, templates, links, maintenance, IP, plugins, themes, users, settings). |
 | **Native TOTP 2FA** | RFC 6238-compliant. Replay prevention (`tfa_last_step`), 5-strike session destruction, time-step reuse detection. |
-| **Manifest-based plugins** | `manifest.json` declares hooks. Hook registry pre-compiled and priority-sorted. No full plugin load per request. Static HTML snippets for `<head>` and the end of `<body>` are baked into the page cache — zero runtime cost. |
+| **Manifest-based plugins** | `manifest.json` declares hooks. Hook registry pre-compiled and priority-sorted. No full plugin load per request. Static HTML snippets for `<head>` and the end of `<body>` are baked into the page cache — zero runtime cost. Plugins can add their own admin pages and menu entries (`admin_pages`), guarded by an existing permission. |
 | **zip-slip-safe installer** | `PluginInstaller` validates every ZIP entry, blocks symlinks + zip-bombs, optionally enforces Ed25519 signatures (covering every file through `manifest.json` `"files"`). |
 | **Reviewed plugin & theme updates** | A new version is staged, reviewed (file diff, PHP syntax errors, what the code does) and only then applied. The installed version is kept for a one-step roll back; an interrupted update can be repaired. |
 | **Change detection** | Plugin files are compared with their last approved state and the core files with the release's own list (`core/release.files.php`), at admin login and on rebuilds — never per request. |
@@ -188,6 +188,10 @@ with no `robots.txt` gets the default one; an existing file is kept.
 
 Upgrading to **1.8.0** changes no schema (`V001007000` stays): run step 4 (`system:init`) only. It now
 also empties the page cache, so the first visits afterwards rebuild it.
+
+Upgrading to **1.9.0** (`V001009000`) needs only steps 3 and 4: `db:migrate` adds one column to `posts`
+(`structured_data`, empty until a plugin fills it), and `system:init` creates the tables of the bundled
+plugins that gained some (the `hbp-contact` inbox), if they are active.
 
 #### Without SSH
 
@@ -729,7 +733,7 @@ hayabusapress/
 │
 ├── plugins/                        # Plugin directory (web-inaccessible)
 │   ├── hbp-helloworld/             # Bundled: minimal route plugin tutorial
-│   ├── hbp-contact/                # Bundled: contact form (no DB INSERT, direct mail)
+│   ├── hbp-contact/                # Bundled: contact form with an admin inbox (mail optional)
 │   ├── hbp-antispam/               # Bundled: honeypot + DNS-BL + external API (3-layer)
 │   ├── hbp-badwords/               # Bundled: comment bad-word filter
 │   ├── sample-related-posts/       # Bundled: related posts implementation sample
@@ -1120,7 +1124,7 @@ with the post: turning such a plugin on or off reaches existing posts only after
 | Plugin | License | Description |
 |---|---|---|
 | `hbp-helloworld` | AGPL-3.0-or-later | Minimal route plugin — 3-minute tutorial and scaffold. Also the reference `content_render` filter (a line holding only `[[hello]]` becomes a greeting) |
-| `hbp-contact` | AGPL-3.0-or-later | Contact form: no DB INSERT, direct `mb_send_mail()` to Super User email |
+| `hbp-contact` | AGPL-3.0-or-later | Contact form: messages are kept in an inbox (Admin → Contact inbox) with notes and a status, and mailed to `CONTACT_MAIL_TO` (default: the Super User) unless it is `none` |
 | `hbp-antispam` | AGPL-3.0-or-later | 3-layer defense: honeypot → DNS-BL (UDP, timeout-controlled, fail-open) → external API |
 | `hbp-badwords` | AGPL-3.0-or-later | Bad-word filter hooked into `before_comment_create` and `before_contact_send` |
 | `sample-related-posts` | AGPL-3.0-or-later | Related posts implementation sample (demonstrates FPC hook integration) |

@@ -18,6 +18,15 @@ declare(strict_types=1);
 class ViewCompiler
 {
     /**
+     * Whether a view belongs to the admin panel: the core's (admin/...) or a plugin's admin page
+     * (admin_plugin/{id}/...). Both use the admin cache directory, locale and dictionary.
+     */
+    public static function isAdminView(string $viewName): bool
+    {
+        return str_starts_with($viewName, 'admin/') || str_starts_with($viewName, 'admin_plugin/');
+    }
+
+    /**
      * Compile a template and return the cache path.
      *
      * @param string $viewName template name (e.g. 'admin/index', 'post')
@@ -29,6 +38,14 @@ class ViewCompiler
             $name    = substr($viewName, 6);
             $srcFile = CORE_PATH . '/admin_views/' . $name . '.tpl.php';
             $subDir  = 'admin';
+        } elseif (str_starts_with($viewName, 'admin_plugin/')) {
+            // admin_plugin/{id}/{template} → plugins/{id}/admin_views/{template}.tpl.php
+            // (a plugin's admin page, extension point #7: admin layout, admin dictionary)
+            $parts    = explode('/', $viewName, 3);
+            $pluginId = basename($parts[1] ?? '');
+            $tplName  = basename($parts[2] ?? '');
+            $srcFile  = ROOT_PATH . '/plugins/' . $pluginId . '/admin_views/' . $tplName . '.tpl.php';
+            $subDir   = 'admin';
         } elseif (str_starts_with($viewName, 'plugin/')) {
             // plugin/{id}/{template} → plugins/{id}/{template}.tpl.php
             $parts    = explode('/', $viewName, 3);
@@ -187,7 +204,7 @@ class ViewCompiler
             return $content;
         }
 
-        $dict = str_starts_with($viewName, 'admin/')
+        $dict = self::isAdminView($viewName)
             ? HbpLocale::loadAdminDictionary($locale)
             : HbpLocale::loadFrontendDictionary($locale);
 

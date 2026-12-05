@@ -68,10 +68,12 @@ final class PostCompiler
     /**
      * Render a post or page body with the trust recorded on it. The one place a body is rendered:
      * the save, the editor's preview and posts:recompile all come here, so the three give the same
-     * HTML, plugins' content_render filters included.
+     * HTML, plugins' content_render filters included. The structured data those filters gave is
+     * read right after with MarkdownCompiler::structuredData() (posts.structured_data).
      *
      * @param array $post content_markdown, raw_html_allowed, show_toc, is_sponsored, lang, and
-     *                    id (null for a post not saved yet) and type ('post' or 'page')
+     *                    id (null for a post not saved yet), type ('post' or 'page') and published_at
+     *                    (as it is or will be stored; null for a draft)
      */
     public static function render(array $post): string
     {
@@ -84,6 +86,7 @@ final class PostCompiler
             'filters'   => true,
             'post_id'   => isset($post['id']) && (int)$post['id'] > 0 ? (int)$post['id'] : null,
             'type'      => (string)($post['type'] ?? 'post'),
+            'published_at' => $post['published_at'] ?? null,
         ]);
     }
 
@@ -102,7 +105,7 @@ final class PostCompiler
      */
     public static function recompile(?array $ids = null, bool $finish = true, array &$failed = []): int
     {
-        $sql = 'SELECT id, type, lang, content_markdown, show_toc, is_sponsored, raw_html_allowed FROM posts';
+        $sql = 'SELECT id, type, lang, content_markdown, show_toc, is_sponsored, raw_html_allowed, published_at FROM posts';
         $params = [];
         if ($ids !== null) {
             if ($ids === []) {
@@ -122,9 +125,9 @@ final class PostCompiler
                 DB::execute(
                     // md5() rather than "content_markdown = ?": MySQL compares text case-insensitively
                     // under its default collation, so an edit changing only the case would look unchanged
-                    'UPDATE posts SET content_html = ?, meta_description_auto = ?, char_count = ?, reading_minutes = ?
+                    'UPDATE posts SET content_html = ?, structured_data = ?, meta_description_auto = ?, char_count = ?, reading_minutes = ?
                      WHERE id = ? AND md5(content_markdown) = ?',
-                    [$html, $auto !== '' ? mb_substr($auto, 0, 255) : null, $chars, $minutes, (int)$post['id'], md5((string)$post['content_markdown'])]
+                    [$html, MarkdownCompiler::structuredData(), $auto !== '' ? mb_substr($auto, 0, 255) : null, $chars, $minutes, (int)$post['id'], md5((string)$post['content_markdown'])]
                 );
                 $count++;
             } catch (Throwable $e) {
@@ -133,6 +136,61 @@ final class PostCompiler
         }
         if ($count > 0 && $finish) {
             self::finishSeries();
+        }
+        return $count;
+    }
+
+    /**
+     * Re-render some posts and purge only what shows them: for a plugin whose content_render
+     * reads data outside the body (a product card, say) and whose data has just changed.
+     *
+     * Each post's own page and the listings purgePost() covers, the share text, the feeds of the
+     * languages involved and the series counters. Not the whole page cache. Admin side only (it
+     * reads and writes the posts; a public page never calls it).
+     *
+     * @param int[] $ids
+     * @param array $failed receives [id => message] for the posts that failed
+     * @return int number of posts re-rendered
+     */
+    public static function refresh(array $ids, array &$failed = []): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
+        if ($ids === []) {
+            return 0;
+        }
+        $count = self::recompile($ids, true, $failed);
+
+        require_once CORE_PATH . '/CacheManager.php';
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $langs = [];
+        foreach (DB::fetchAll(
+            "SELECT p.id, p.type, p.lang, p.slug, p.status, p.title, p.meta_description, p.meta_description_auto,
+                    p.tags_cache, p.published_at, p.created_at, c.slug AS category_slug, c.hashtags
+               FROM posts p LEFT JOIN categories c ON c.id = p.category_id
+              WHERE p.id IN ({$marks})",
+            $ids
+        ) as $post) {
+            $desc = (string)($post['meta_description'] ?? '') !== '' ? (string)$post['meta_description'] : (string)($post['meta_description_auto'] ?? '');
+            DB::execute('UPDATE posts SET share_text_auto = ? WHERE id = ?', [
+                self::shareText((string)$post['title'], $desc, $post['hashtags'] ?? null), (int)$post['id'],
+            ]);
+            if ($post['status'] !== 'published') {
+                continue;   // not on any cached page
+            }
+            $tagSlugs = [];
+            if (!empty($post['tags_cache'])) {
+                $tagSlugs = array_column(json_decode((string)$post['tags_cache'], true) ?: [], 'slug');
+            }
+            CacheManager::purgePost($post, $tagSlugs, (string)($post['category_slug'] ?? ''));
+            if ($post['type'] === 'post') {
+                $langs[(string)$post['lang']] = true;
+            }
+        }
+        if ($langs !== []) {
+            require_once CORE_PATH . '/FeedCompiler.php';
+            foreach (array_keys($langs) as $lang) {
+                FeedCompiler::compile($lang);
+            }
         }
         return $count;
     }
@@ -185,7 +243,7 @@ final class PostCompiler
      *
      * Counted from the HTML the reader sees, so Markdown syntax never inflates it. Left out: ruby
      * readings (<rt>/<rp>: a novel's length is counted on the base text), code, the baked table of
-     * contents and the sponsored notice (neither is prose of the post). Whitespace is not counted.
+     * contents, the sponsored notice and <aside> blocks such as product cards (none is prose of the post). Whitespace is not counted.
      *
      * Reading time adds the two ways text is read: CJK characters (Japanese, Chinese and Korean are
      * not written in space-separated words) by characters per minute, and the rest by words per
@@ -197,11 +255,12 @@ final class PostCompiler
      */
     public static function textStats(string $html): array
     {
+        require_once CORE_PATH . '/SeoCompiler.php';
         $html = preg_replace([
             '#<(rt|rp|pre|code|script|style)\b[^>]*>.*?</\1>#is',
             '#<nav class="hbp-toc"[^>]*>.*?</nav>#is',
             '#<p class="hbp-sponsored-notice">.*?</p>#is',
-        ], ' ', $html) ?? $html;
+        ], ' ', SeoCompiler::withoutAsides($html)) ?? $html;
         // Tags become spaces so that words in adjacent blocks do not run together
         $text  = html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $chars = mb_strlen(preg_replace('/\s+/u', '', $text) ?? '');

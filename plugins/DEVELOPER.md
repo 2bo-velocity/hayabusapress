@@ -26,9 +26,9 @@ plugins/
 
 ---
 
-## 拡張ポイント（6つ）
+## 拡張ポイント（7つ）
 
-プラグインが手を入れられるのは次の6か所だけ。これ以外にコアへ割り込む口は無い。
+プラグインが手を入れられるのは次の7か所だけ。これ以外にコアへ割り込む口は無い。
 
 | # | 拡張ポイント | 宣言 | できること |
 |---|---|---|---|
@@ -38,6 +38,7 @@ plugins/
 | 4 | 専用テーブル | `database/install.{driver}.sql` | 有効化時に自分のテーブルを作る |
 | 5 | 言語パック | `lang/{code}.php` | `{plugin-id}.` 接頭辞つきのメッセージを辞書へ足す |
 | 6 | 静的ページ断片 | `snippets` | 公開ページの `<head>` 末尾と `</body>` 直前に固定のHTMLを置く |
+| 7 | 管理画面のページ | `admin_pages` | 管理画面に自分のページとサイドメニューを足す。権限は既存の権限名で指定する |
 
 ---
 
@@ -80,6 +81,8 @@ plugins/
 | `hooks.*.method` | ◯ | スタティックメソッド名 |
 | `hooks.*.priority` | △ | 実行優先度（数値が小さいほど先に実行。デフォルト `10`） |
 | `snippets` | △ | 静的ページ断片（下記）。キーは `head` / `body_end` |
+| `admin_pages` | △ | 管理画面のページ（下記） |
+| `content_classes` | △ | 本文に残すクラス名の接頭辞（例 `["acme-"]`）。`content_render` で足した HTML の `class` は、サニタイザがコアの許可リストに無いものを消すので、自分の接頭辞をここで宣言する。小文字の英字で始まり英字・数字が続き `-` で終わる形。`hbp-` と `language-` は不可 |
 
 ---
 
@@ -102,6 +105,33 @@ plugins/
 - テーマが `PluginManager::snippet('head')` / `PluginManager::snippet('body_end')` を出力していないと、断片は出ない（同梱テーマは出力している）。
 - 独自ルートやページテンプレートで同梱テーマの `header` を使うページは、`$seoMeta = SeoCompiler::buildListMeta('ページ名', $canonical, $lang)` を渡すと、SEO 設定のタイトル書式・概要・OGP・パンくずの JSON-LD がそろう（渡さなければサイト名だけの `<title>`）。
 - 最小の例は `hbp-helloworld/snippets/head.html`（HTML コメントを1行置くだけ）。
+
+---
+
+## 管理画面のページ（`admin_pages`）
+
+```json
+"admin_pages": [
+    {
+        "path": "/",
+        "menu": "your-plugin-name.menu",
+        "permission": "comment:moderate",
+        "file": "/plugins/your-plugin-name/admin.php",
+        "class": "YourPluginAdmin",
+        "method": "handle"
+    }
+]
+```
+
+- URL は `/{ADMIN_PATH}/ext/{plugin-id}{path}` で、**前方一致**で受ける。残り（`/123` など）は `$context['sub']` で渡るので、一覧・詳細・保存はハンドラの中で振り分ける。`path` は `/` か `/` ＋ 小文字の英字・数字・ハイフン（1段）。
+- `menu` はサイドメニューの名前にする言語キー（`{plugin-id}.` で始まる）。無ければメニューに出さない。
+- `permission` は **`core/permissions.php` にある権限名**。プラグインは権限を足せない。表に無い名前のページは登録しない（プラグイン画面に警告）。操作ごとに絞るならハンドラで `Gate::can()`。
+- コアはハンドラの前に、ログイン・**POST の CSRF トークン**（フォームに `{{{ Security::csrfField() }}}`）・権限を確かめる。
+- ハンドラは `$context` の `plugin` · `sub` · `base`（リンクとフォームの action の起点）· `common`（レイアウト用の共通データ）を受け取る。
+- テンプレートは `plugins/{plugin-id}/admin_views/{name}.tpl.php` に置き、`View::render('admin_plugin/{plugin-id}/{name}', $context['common'] + [...])` で出す。`{% include 'admin/_layout_head' %}` と `_layout_foot` でコアのレイアウトに入る。辞書は管理画面のもの（`{@ your-plugin-name.key @}`）。
+- **CSS は同梱の `admin.css` のクラスだけ**で組む（サードパーティは `admin.css` を作り直せない）。足りなければテンプレート内の `<style>`（管理画面の CSP はインラインの style を許している）。
+- ハンドラの例外はプラグイン画面のエラーに記録され、500 ページになる。プラグインを無効にすればページもメニューも 404 になる。
+- 参照実装は `hbp-contact`（受信箱）と `hbp-badwords`（NG ワード）。
 
 ---
 
@@ -148,7 +178,7 @@ class YourPluginClass
 | `before_comment_create` | コメント受付コントローラーのDB接続前 | `post_data`, `ip_address` |
 | `before_contact_send` | お問い合わせプラグインのメール送出前 | `post_data`, `ip_address` |
 | `post_saved` | 記事・固定ページの保存の最後（DB確定・キャッシュ再生成の後）。遮断できない通知 | `post_id`, `type`, `lang`, `slug`, `status`, `is_new`, `series_id`（1.5.0〜。連載外・固定ページは `null`） |
-| `content_render` | 記事・固定ページの本文の描画（保存・編集画面のプレビュー・`posts:recompile`）。Markdown を HTML にした後・サニタイザの前に呼ばれるフィルター | `html`（書き換える）, `markdown`, `post_id`（保存前のプレビューでは `null`）, `type`, `lang`, `raw_html_allowed` |
+| `content_render` | 記事・固定ページの本文の描画（保存・編集画面のプレビュー・`posts:recompile`）。Markdown を HTML にした後・サニタイザの前に呼ばれるフィルター | `html`（書き換える）, `markdown`, `post_id`（保存前のプレビューでは `null`）, `type`, `lang`, `raw_html_allowed`, `published_at`（この保存で入る公開日時・UTC。下書きは `null`）, `structured_data`（足してよい） |
 
 - 例外を投げたリスナは読み飛ばされ、管理画面のプラグイン画面にエラーとして出る。処理（コメントの受付・保存など）は続く。
 - HayabusaPress が発火しないイベント名にフックすると、`plugins:rebuild` のときに警告になる（打ち間違いに気づくため）。
@@ -160,6 +190,10 @@ class YourPluginClass
 - `exit` / `die` を使わない（保存の処理ごと止まる）。
 - 結果は `content_html` に保存されて FPC から配信される。プラグインを有効・無効・更新しても、既存の記事に反映されるのは `posts:recompile` の後。
 - 例外を投げたり `html` を文字列以外にしたりしたリスナは読み飛ばされ、HTML はそのリスナを呼ぶ前のまま続く。
+- **本文の外のデータ**（自分のテーブルなど）を読んで出力を変えるなら、そのデータを変えたときに、それを使う記事を `PostCompiler::refresh($ids)` で作り直す（管理画面の処理の中で呼ぶ）。指定した記事だけ本文を作り直し、その記事のページと関わる一覧・フィードだけを更新する。
+- 足した HTML の `class` はコアの許可リスト以外が消える。見た目のクラスは manifest の `content_classes` に接頭辞を宣言する。`style` 属性は使えないので、見た目は断片（`snippets`）の `<style>` かテーマの CSS で。
+- 本文の横に置く部品は `<aside>` で囲むと、概要文の自動生成と文字数・読了時間から外れる。
+- **構造化データ**: `$context['structured_data'][]` に schema.org のオブジェクト（`@type` を持つ連想配列）を足すと、コアが記事に保存し、そのページの `<head>` に JSON-LD として出す。`@context` はコアが付ける。リストでない・`@type` が無いものはリスナごと読み飛ばす。全リスナ合わせて10件・32KB まで。
 - 参照実装は `hbp-helloworld` の `greet()`（`[[hello]]` だけの行を挨拶にする）。
 
 ---
@@ -239,7 +273,7 @@ php core/cli.php plugins:rebuild
 |---|---|
 | `hbp-helloworld` | 最小構成のチュートリアルプラグイン（独自ルート・静的ページ断片・`content_render` フィルターの例。雛形として自由に流用可） |
 | `hbp-antispam` | 3層ハイブリッドスパム防御（ハニーポット / DNS-BL / 外部API） |
-| `hbp-contact` | DBクエリゼロのお問い合わせフォーム（MUI追従） |
+| `hbp-contact` | お問い合わせフォームと受信箱（管理画面のページ `admin_pages` の参照実装） |
 | `hbp-badwords` | NGワードフィルタ（事前コンパイル語彙・外部通信ゼロ） |
 | `sample-related-posts` | FPC生成に介入する関連記事の実装サンプル |
 

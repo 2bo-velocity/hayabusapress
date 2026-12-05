@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later | AGPLv3 with the HayabusaPress Plugin & Theme Exception; see LICENSE
--- HayabusaPress (HBP) - MySQL 8.x Schema (HBP 1.7.0 / V001007000)
+-- HayabusaPress (HBP) - MySQL 8.x Schema (HBP 1.9.0 / V001009000)
 -- InnoDB / utf8mb4_unicode_ci
 --
 -- The complete, current form of the schema, used for new installs. The schema_migrations INSERT at
@@ -18,6 +18,7 @@
 --      redirects and speakers (V001004000)
 --   6. Series (ordered runs of posts), character count and reading time (V001005000)
 --   7. Collections (ordered runs of series) (V001007000)
+--   8. Structured data from plugins (posts.structured_data) (V001009000)
 
 SET NAMES utf8mb4;
 SET CHARACTER SET utf8mb4;
@@ -126,6 +127,7 @@ CREATE TABLE IF NOT EXISTS `posts` (
   `content_html`         LONGTEXT      NOT NULL,
   `char_count`           INT           NOT NULL DEFAULT 0 COMMENT 'Characters of the body, counted on save',
   `reading_minutes`      SMALLINT      NOT NULL DEFAULT 0 COMMENT 'Reading time in minutes, computed on save',
+  `structured_data`      TEXT          NULL DEFAULT NULL COMMENT 'JSON-LD from plugins, rendered on save',
   `status`               VARCHAR(20)   NOT NULL COMMENT 'published|draft|scheduled',
   `category_id`          INT UNSIGNED  NULL DEFAULT NULL,
   `series_id`            INT UNSIGNED  NULL DEFAULT NULL COMMENT 'Series this post belongs to',
@@ -439,4 +441,5 @@ INSERT IGNORE INTO `schema_migrations` (`version`, `name`, `checksum`, `applied_
   ('V001003000', 'widgets_layouts_links',             'BASELINE', NOW()),
   ('V001004000', 'seo_feeds_templates',               'BASELINE', NOW()),
   ('V001005000', 'series',                            'BASELINE', NOW()),
-  ('V001007000', 'collections',                       'BASELINE', NOW());
+  ('V001007000', 'collections',                       'BASELINE', NOW()),
+  ('V001009000', 'structured_data',                   'BASELINE', NOW());

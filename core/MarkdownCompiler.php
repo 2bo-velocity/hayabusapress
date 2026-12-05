@@ -37,6 +37,11 @@ class MarkdownCompiler
 
     /** Content language of the current render (cards and speakers are per language). */
     private static string $lang = '';
+    /** Structured data the content_render listeners gave in the last render (see structuredData()). */
+    private static array $structured = [];
+    /** Upper bounds of what the listeners may give: items, and bytes of the encoded list. */
+    public const STRUCTURED_MAX_ITEMS = 10;
+    public const STRUCTURED_MAX_BYTES = 32768;
     /**
      * Run the content_render listeners (PluginManager::getHooks()) over a body's HTML.
      *
@@ -67,13 +72,17 @@ class MarkdownCompiler
                 'type'             => (string)($options['type'] ?? 'post'),
                 'lang'             => (string)($options['lang'] ?? ''),
                 'raw_html_allowed' => $allowRawHtml,
+                'published_at'     => isset($options['published_at']) && $options['published_at'] !== '' ? (string)$options['published_at'] : null,
+                'structured_data'  => [],
             ];
             try {
                 call_user_func_array([$hook['class'], $hook['method']], [&$context]);
                 if (!is_string($context['html'])) {
                     throw new UnexpectedValueException('content_render listener left html as ' . get_debug_type($context['html']));
                 }
-                $html = $context['html'];
+                $items = self::checkStructured($context['structured_data'] ?? []);
+                $html  = $context['html'];
+                array_push(self::$structured, ...$items);
             } catch (Throwable $e) {
                 error_log(sprintf('[HBP WARNING] content_render listener %s::%s failed: %s', $hook['class'], $hook['method'], $e->getMessage()));
                 if (class_exists('PluginErrors')) {
@@ -82,6 +91,52 @@ class MarkdownCompiler
             }
         }
         return $html;
+    }
+
+    /**
+     * Validate what one listener put in $context['structured_data']: a list of schema.org objects,
+     * each an array with a string "@type". "@context" is always set to https://schema.org (a
+     * listener cannot point it elsewhere). Throws on anything else, so the listener is skipped as a
+     * whole (its HTML too) and the error shows on the plugins screen.
+     *
+     * @return array[]
+     */
+    private static function checkStructured(mixed $items): array
+    {
+        if (!is_array($items) || array_keys($items) !== range(0, count($items) - 1) && $items !== []) {
+            throw new UnexpectedValueException('structured_data must be a list of schema.org objects');
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || !is_string($item['@type'] ?? null) || preg_match('/^[A-Za-z][A-Za-z0-9]{0,63}$/', $item['@type']) !== 1) {
+                throw new UnexpectedValueException('each structured_data item must be an array with a schema.org "@type"');
+            }
+            unset($item['@context']);
+            $out[] = ['@context' => 'https://schema.org'] + $item;
+        }
+        return $out;
+    }
+
+    /**
+     * The structured data of the last render (PostCompiler::render()), JSON-encoded for
+     * posts.structured_data, or null when there is none. Over the limits: null, and the error is
+     * recorded (the body itself is not affected).
+     */
+    public static function structuredData(): ?string
+    {
+        if (self::$structured === []) {
+            return null;
+        }
+        $json = json_encode(self::$structured, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json === false || count(self::$structured) > self::STRUCTURED_MAX_ITEMS || strlen($json) > self::STRUCTURED_MAX_BYTES) {
+            $msg = sprintf('structured_data dropped: %d item(s), %d bytes (limits %d, %d)', count(self::$structured), $json === false ? 0 : strlen($json), self::STRUCTURED_MAX_ITEMS, self::STRUCTURED_MAX_BYTES);
+            error_log('[HBP WARNING] ' . $msg);
+            if (class_exists('PluginErrors')) {
+                PluginErrors::record('?', 'content_render', $msg);
+            }
+            return null;
+        }
+        return $json;
     }
 
     /** Card slugs that did not resolve in the last render (for the editor's warning). */
@@ -104,13 +159,15 @@ class MarkdownCompiler
      *                             'sponsored' => bool (prepend the sponsored-content notice, rel="sponsored" on outbound links),
      *                             'lang' => content language of the notice,
      *                             'filters' => bool (run the plugins' content_render filters: post and page
-     *                             bodies only, through PostCompiler::render()), with 'post_id' and 'type'
+     *                             bodies only, through PostCompiler::render()), with 'post_id', 'type' and
+     *                             'published_at' (UTC 'Y-m-d H:i:s' the post is or will be published at, or null)
      */
     public static function render(string $markdown, bool $allowRawHtml = false, array $options = []): string
     {
         $source = $markdown;
         self::$usedIds      = [];
         self::$missingCards = [];
+        self::$structured   = [];
         self::$lang         = (string)($options['lang'] ?? '');
         // A stray delimiter in the source must not be able to forge a placeholder.
         $markdown = str_replace([self::TOKEN, "\x05"], '', $markdown);

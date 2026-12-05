@@ -1,0 +1,12 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later | AGPLv3 with the HayabusaPress Plugin & Theme Exception; see LICENSE
+-- ============================================================
+-- HayabusaPress V001009000 (1.9.0) — structured data from plugins
+--
+--   posts.structured_data: schema.org objects that plugins' content_render filters give when the
+--   body is rendered (a JSON list, NULL when there are none). Written with content_html on every
+--   save and by posts:recompile, and printed as JSON-LD in <head> when the page cache is generated.
+--
+-- NULL reproduces the 1.8.x output. Posts get their structured data the next time they are rendered
+-- (saved, or php core/cli.php posts:recompile); nothing has to be rebuilt for the core alone.
+-- ============================================================
+ALTER TABLE `posts` ADD COLUMN `structured_data` TEXT NULL DEFAULT NULL COMMENT 'JSON-LD from plugins, rendered on save' AFTER `reading_minutes`;

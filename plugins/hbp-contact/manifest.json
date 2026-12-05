@@ -1,9 +1,9 @@
 {
     "id": "hbp-contact",
     "name": "HBP Contact Form",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "HBP Core Team",
-    "description": "DBクエリゼロ・メール直送のお問い合わせフォーム。before_contact_send イベントでアンチスパムと自動連動。",
+    "description": "お問い合わせフォーム。受け付けた内容を受信箱（管理画面 → お問い合わせ）に保存し、送り先（CONTACT_MAIL_TO）があればメールでも送る。対応メモと状態で対応を記録する。before_contact_send イベントでアンチスパムと自動連動。",
     "license": "AGPL-3.0-or-later",
     "status": "disabled",
     "page_template": "hbp-contact",
@@ -12,5 +12,15 @@
         "class": "HbpContactPlugin",
         "method": "renderForm"
     },
+    "admin_pages": [
+        {
+            "path": "/",
+            "menu": "hbp-contact.menu",
+            "permission": "comment:moderate",
+            "file": "/plugins/hbp-contact/admin.php",
+            "class": "HbpContactAdmin",
+            "method": "handle"
+        }
+    ],
     "hooks": {}
 }

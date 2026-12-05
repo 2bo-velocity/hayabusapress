@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later | AGPLv3 with the HayabusaPress Plugin & Theme Exception; see LICENSE
--- HayabusaPress (HBP) - PostgreSQL 13-16 Schema (HBP 1.7.0 / V001007000)
+-- HayabusaPress (HBP) - PostgreSQL 13-16 Schema (HBP 1.9.0 / V001009000)
 --
 -- The complete, current form of the schema, used for new installs. The schema_migrations INSERT at
 -- the end of this file stamps the same version as SCHEMA_VERSION in core/Schema.php, so this file is
@@ -17,6 +17,7 @@
 --      redirects and speakers (V001004000)
 --   6. Series (ordered runs of posts), character count and reading time (V001005000)
 --   7. Collections (ordered runs of series) (V001007000)
+--   8. Structured data from plugins (posts.structured_data) (V001009000)
 --
 -- [IMPORTANT - CHARACTER ENCODING] This schema assumes a database whose encoding is UTF8.
 --   A PostgreSQL database's encoding is fixed at CREATE DATABASE time and cannot be changed
@@ -125,6 +126,7 @@ CREATE TABLE IF NOT EXISTS posts (
   content_html         TEXT         NOT NULL,
   char_count           INT          NOT NULL DEFAULT 0,      -- Characters of the body, counted on save
   reading_minutes      SMALLINT     NOT NULL DEFAULT 0,      -- Reading time in minutes, computed on save
+  structured_data      TEXT         NULL,                    -- JSON-LD from plugins, rendered on save
   status               VARCHAR(20)  NOT NULL,
   category_id          INT          NULL REFERENCES categories(id) ON DELETE SET NULL,
   series_id            INT          NULL REFERENCES series(id) ON DELETE SET NULL,  -- Series this post belongs to
@@ -449,5 +451,6 @@ INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
   ('V001003000', 'widgets_layouts_links',             'BASELINE', CURRENT_TIMESTAMP),
   ('V001004000', 'seo_feeds_templates',               'BASELINE', CURRENT_TIMESTAMP),
   ('V001005000', 'series',                            'BASELINE', CURRENT_TIMESTAMP),
-  ('V001007000', 'collections',                       'BASELINE', CURRENT_TIMESTAMP)
+  ('V001007000', 'collections',                       'BASELINE', CURRENT_TIMESTAMP),
+  ('V001009000', 'structured_data',                   'BASELINE', CURRENT_TIMESTAMP)
   ON CONFLICT (version) DO NOTHING;

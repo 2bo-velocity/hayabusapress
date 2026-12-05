@@ -47,6 +47,36 @@ class HtmlSanitizer
         'abbr'     => ['title'],
     ];
 
+    /** @var string[]|null class prefixes declared by enabled plugins, memoized for the request */
+    private static ?array $classPrefixes = null;
+
+    /** @return string[] read from plugin_content.cache.php (written by PluginManager::rebuildCache()) */
+    private static function pluginClassPrefixes(): array
+    {
+        if (self::$classPrefixes === null) {
+            $file = defined('STORAGE_PATH') ? STORAGE_PATH . '/cache/plugin_content.cache.php' : '';
+            $list = $file !== '' && is_file($file) ? @include $file : [];
+            self::$classPrefixes = is_array($list) ? array_values(array_filter($list, 'is_string')) : [];
+        }
+        return self::$classPrefixes;
+    }
+
+    /** Forget the memo (after the plugins were rebuilt in this request). */
+    public static function forgetPluginClasses(): void
+    {
+        self::$classPrefixes = null;
+    }
+
+    private static function hasPrefix(string $class, array $prefixes): bool
+    {
+        foreach ($prefixes as $p) {
+            if (str_starts_with($class, $p) && strlen($class) > strlen($p) && preg_match('/^[a-z0-9_-]+$/', $class) === 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Dangerous URL schemes */
     private const DANGEROUS_SCHEMES = ['javascript', 'data', 'vbscript', 'file'];
 
@@ -187,12 +217,16 @@ class HtmlSanitizer
             //   Only the known classes baked by MarkdownCompiler at save time are allowed:
             //     - hbp-bouten (emphasis dots <em class="hbp-bouten">)
             //     - language-xxx (language hint for code blocks)
+            //     - names starting with a prefix an enabled plugin declared ("content_classes",
+            //       e.g. "catalog-"), for the markup its content_render listener adds
             //   If no allowed token remains, remove the class attribute entirely.
             if ($name === 'class') {
+                $prefixes = self::pluginClassPrefixes();
                 $kept = array_filter(
                     preg_split('/\s+/', trim($value)) ?: [],
                     static fn(string $c): bool =>
                         $c === 'hbp-bouten' || (bool)preg_match('/^language-[\w-]+$/', $c)
+                        || self::hasPrefix($c, $prefixes)
                 );
                 if (empty($kept)) {
                     $toRemove[] = $name;

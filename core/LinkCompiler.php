@@ -14,7 +14,8 @@ declare(strict_types=1);
  * no DB query, no page cache involved.
  *
  * Only https:// targets registered here are ever redirected to, so /go/ cannot be turned into an
- * open redirector. Clicks are not counted: that would be a write on every request.
+ * open redirector. Clicks are counted only when LINK_CLICK_COUNT=true, by appending to a file
+ * (LinkClicks): still no database.
  */
 class LinkCompiler
 {
@@ -22,14 +23,14 @@ class LinkCompiler
 
     public const ALIAS_PATTERN = '/^[a-z0-9][a-z0-9-]{0,63}$/';
 
-    /** Compile alias => target into links.cache.php. */
+    /** Compile alias => [target, link id] into links.cache.php (the id keys the click counts). */
     public static function compile(): void
     {
         $out = [];
-        foreach (DB::fetchAll('SELECT alias, target_url FROM links ORDER BY alias') as $row) {
+        foreach (DB::fetchAll('SELECT id, alias, target_url FROM links ORDER BY alias') as $row) {
             $url = (string)$row['target_url'];
             if (self::isValidTarget($url)) {
-                $out[(string)$row['alias']] = $url;
+                $out[(string)$row['alias']] = [$url, (int)$row['id']];
             }
         }
         file_put_contents(self::CACHE_FILE, "<?php\n// HBP Links - " . date('Y-m-d H:i:s') . "\nreturn " . var_export($out, true) . ";\n", LOCK_EX);
@@ -53,7 +54,9 @@ class LinkCompiler
             self::compile();   // Auto-Healing
         }
         $links = is_file(self::CACHE_FILE) ? require self::CACHE_FILE : [];
-        $url   = is_array($links) && preg_match(self::ALIAS_PATTERN, $alias) ? ($links[$alias] ?? null) : null;
+        $entry = is_array($links) && preg_match(self::ALIAS_PATTERN, $alias) ? ($links[$alias] ?? null) : null;
+        // A cache written by an older version holds the bare URL (no id, so nothing to count against)
+        [$url, $id] = is_array($entry) ? [(string)$entry[0], (int)$entry[1]] : [$entry, 0];
 
         // Never indexed, never cached by a shared cache (the target can change at any time).
         header('X-Robots-Tag: noindex, nofollow');
@@ -66,5 +69,10 @@ class LinkCompiler
         }
         header('Referrer-Policy: strict-origin-when-cross-origin');
         header('Location: ' . $url, true, 302);
+        // Only a registered alias is counted, so made-up /go/ URLs cannot create files
+        if ($id > 0 && Env::bool('LINK_CLICK_COUNT', false)) {
+            require_once CORE_PATH . '/LinkClicks.php';
+            LinkClicks::record($id);
+        }
     }
 }

@@ -382,6 +382,7 @@ match (true) {
     $subPath === '/blocks/delete' && isPost() => handleAdminBlockDelete($adminPath),
     $subPath === '/links' => handleAdminLinks($commonData),
     $subPath === '/links/save' && isPost() => handleAdminLinksSave($adminPath),
+    preg_match('#^/links/(\d+)/clicks$#', $subPath, $m) === 1 => handleAdminLinkClicks($commonData, (int)$m[1]),
 
     // --- Series ---
     $subPath === '/series' => handleAdminSeries($commonData),
@@ -447,11 +448,8 @@ match (true) {
     $subPath === '/theme/repair' && isPost() => handleAdminThemeRepair($adminPath),
     $subPath === '/theme/rebuild' && isPost() => handleAdminThemeRebuild($adminPath),
 
-    // --- NG-keyword management ---
-    $subPath === '/badwords' => handleAdminBadwords($commonData),
-    $subPath === '/badword/store' && isPost() => handleAdminBadwordStore($adminPath),
-    $subPath === '/badword/delete' && isPost() => handleAdminBadwordDelete($adminPath),
-    $subPath === '/badword/rebuild' && isPost() => handleAdminBadwordRebuild($adminPath),
+    // --- NG-keyword management: now an admin page of hbp-badwords (old bookmarks) ---
+    $subPath === '/badwords' => handleAdminRedirect($adminPath, '/ext/hbp-badwords'),
 
     // --- SEO settings ---
     $subPath === '/seo' => handleAdminSeo($commonData),
@@ -470,6 +468,10 @@ match (true) {
 
     // --- Logout ---
     $subPath === '/logout' => handleAdminLogout($adminPath),
+
+    // --- Plugin admin pages (extension point #7: manifest.json "admin_pages") ---
+    preg_match('#^/ext/([a-z0-9][a-z0-9-]*)(/.*)?$#', $subPath, $m) === 1
+    => handleAdminPluginPage($commonData, $m[1], $m[2] ?? '/'),
 
     default => handleAdmin404($commonData),
 };
@@ -969,9 +971,15 @@ function handleAdminPostSave(array $common, string $adminPath): void
         }
 
         // Saved regardless; only remind the author when the body links to managed (/go/) links but the
-        // post is not marked as sponsored.
-        $hint = empty($_POST['is_sponsored']) && str_contains((string)($_POST['content_markdown'] ?? ''), '](/go/')
-            ? '&sponsor_hint=1' : '';
+        // post is not marked as sponsored. Read from the saved HTML, so links a plugin's
+        // content_render added (a product card's buttons) count as well as links in the Markdown.
+        $hint = '';
+        if (empty($_POST['is_sponsored'])) {
+            $saved = DB::fetchOne('SELECT content_html FROM posts WHERE id = ?', [(int)$id]);
+            if ($saved !== false && str_contains((string)$saved['content_html'], 'href="/go/')) {
+                $hint = '&sponsor_hint=1';
+            }
+        }
         // Post cards ({{ card:slug }}) that found no published post were left out of the page
         $missing = MarkdownCompiler::missingCards();
         if ($missing) {
@@ -1382,7 +1390,44 @@ function handleAdminLinks(array $common): void
 {
     Gate::authorize('links:manage');
     $links = DB::fetchAll('SELECT id, alias, target_url, note, updated_at FROM links ORDER BY alias');
-    View::render('admin/links', array_merge($common, compact('links')));
+    require_once CORE_PATH . '/LinkClicks.php';
+    $clicksOn  = LinkClicks::enabled();
+    $thisMonth = date('Y-m');
+    $lastMonth = date('Y-m', (int)strtotime($thisMonth . '-01 -1 month'));
+    foreach ($links as &$l) {
+        $l['clicks_this'] = LinkClicks::monthTotal((int)$l['id'], $thisMonth);
+        $l['clicks_last'] = LinkClicks::monthTotal((int)$l['id'], $lastMonth);
+    }
+    unset($l);
+    View::render('admin/links', array_merge($common, compact('links', 'clicksOn')));
+}
+
+/** Clicks of one link per day of a month (?month=YYYY-MM, default this month). */
+function handleAdminLinkClicks(array $common, int $id): void
+{
+    Gate::authorize('links:manage');
+    require_once CORE_PATH . '/LinkClicks.php';
+    $link = DB::fetchOne('SELECT id, alias, target_url, note FROM links WHERE id = ?', [$id]);
+    if ($link === false) {
+        http_response_code(404);
+        View::render('admin/404', $common);
+        return;
+    }
+    $current = date('Y-m');
+    $month   = is_string($_GET['month'] ?? null) && LinkClicks::isMonth($_GET['month']) ? $_GET['month'] : $current;
+    $days    = LinkClicks::month($id, $month);
+    $total   = array_sum($days);
+    $max     = max(1, max($days));
+    $first   = (int)strtotime($month . '-01');
+    $prev    = date('Y-m', (int)strtotime('-1 month', $first));
+    $next    = $month < $current ? date('Y-m', (int)strtotime('+1 month', $first)) : '';
+    $months  = LinkClicks::months($id);
+    if (!in_array($current, $months, true)) {
+        array_unshift($months, $current);
+    }
+    $today    = $month === $current ? (int)date('j') : 0;
+    $clicksOn = LinkClicks::enabled();
+    View::render('admin/link_clicks', array_merge($common, compact('link', 'month', 'days', 'total', 'max', 'prev', 'next', 'months', 'today', 'clicksOn')));
 }
 
 /** Save the whole table at once: edits and deletions of existing rows plus one optional new row. */
@@ -1428,6 +1473,8 @@ function handleAdminLinksSave(string $adminPath): void
     foreach ($rows as $id => $in) {
         if (!empty($in['delete'])) {
             DB::execute('DELETE FROM links WHERE id = ?', [$id]);
+            require_once CORE_PATH . '/LinkClicks.php';
+            LinkClicks::forget($id);   // a new link with the same alias starts from zero
             continue;
         }
         DB::execute(
@@ -2557,84 +2604,6 @@ function handleAdminThemeRebuild(string $adminPath): void
 // NG-keyword management
 // ----------------------------------------------------------------
 
-/**
- * The NG-keyword screens are backed by the `badwords` table, which only exists once
- * hbp-badwords has been activated (its database/install.{driver}.sql creates it).
- * Without this guard a fresh install would 500 on a plain SELECT, so treat the whole
- * area as absent while the plugin is inactive.
- */
-function badwordsPluginActive(): bool
-{
-    return PluginManager::isActive('hbp-badwords');
-}
-
-function handleAdminBadwords(array $common): void
-{
-    Gate::authorize('plugin:manage');
-    if (!badwordsPluginActive()) {
-        handleAdmin404($common);
-        return;
-    }
-    $words = DB::fetchAll('SELECT id, word, created_at FROM badwords ORDER BY id DESC');
-    View::render('admin/badwords', array_merge($common, compact('words')));
-}
-
-function handleAdminBadwordStore(string $adminPath): void
-{
-    Gate::authorize('plugin:manage');
-    if (!badwordsPluginActive()) {
-        http_response_code(404);
-        exit;
-    }
-    $word = mb_strtolower(trim($_POST['word'] ?? ''));
-    if ($word === '') {
-        header('Location: /' . $adminPath . '/badwords');
-        exit;
-    }
-    try {
-        DB::execute(
-            "INSERT INTO badwords (word, created_at) VALUES (?, NOW())",
-            [$word]
-        );
-        require_once ROOT_PATH . '/plugins/hbp-badwords/plugin.php';
-        HbpBadwordsPlugin::rebuildCache();
-        header('Location: /' . $adminPath . '/badwords?success=created');
-    } catch (Throwable) {
-        header('Location: /' . $adminPath . '/badwords?error=duplicate');
-    }
-    exit;
-}
-
-function handleAdminBadwordDelete(string $adminPath): void
-{
-    Gate::authorize('plugin:manage');
-    if (!badwordsPluginActive()) {
-        http_response_code(404);
-        exit;
-    }
-    $id = (int)($_POST['id'] ?? 0);
-    if ($id > 0) {
-        DB::execute('DELETE FROM badwords WHERE id=?', [$id]);
-        require_once ROOT_PATH . '/plugins/hbp-badwords/plugin.php';
-        HbpBadwordsPlugin::rebuildCache();
-    }
-    header('Location: /' . $adminPath . '/badwords?success=deleted');
-    exit;
-}
-
-function handleAdminBadwordRebuild(string $adminPath): void
-{
-    Gate::authorize('plugin:manage');
-    if (!badwordsPluginActive()) {
-        http_response_code(404);
-        exit;
-    }
-    require_once ROOT_PATH . '/plugins/hbp-badwords/plugin.php';
-    HbpBadwordsPlugin::rebuildCache();
-    header('Location: /' . $adminPath . '/badwords?success=rebuilt');
-    exit;
-}
-
 function handleAdminSeo(array $common): void
 {
     Gate::authorize('site:setting');
@@ -2910,7 +2879,7 @@ function handleAdminMaintenanceRun(string $adminPath): void
             break;
 
         case 'plugins':
-            hbpInstallBundledPluginSchemas();   // Create bundled plugin tables (badwords, etc.; idempotent)
+            PluginManager::reinstallActiveSchemas();   // Tables a newer version of an active plugin adds (idempotent)
             PluginManager::rebuildCache();
             RouterCompiler::compile();
             require_once CORE_PATH . '/Integrity.php';
@@ -2952,7 +2921,7 @@ function handleAdminMaintenanceRun(string $adminPath): void
             SeoCompiler::compile();
             SiteFileCompiler::compileSitemap(true);
             FeedCompiler::rebuildAll();
-            hbpInstallBundledPluginSchemas();   // Create bundled plugin tables (badwords, etc.; idempotent)
+            PluginManager::reinstallActiveSchemas();   // Tables a newer version of an active plugin adds (idempotent)
             PluginManager::rebuildCache();
             AuthorCompiler::rebuild();
             SiteDenylistCompiler::compile();
@@ -2974,38 +2943,6 @@ function handleAdminMaintenanceRun(string $adminPath): void
     exit;
 }
 
-/**
- * Run the bundled plugins' database/install.{driver}.sql (idempotent).
- * An alternative for creating plugin tables like badwords in environments without the CLI.
- * Each SQL assumes CREATE TABLE IF NOT EXISTS, so it is safe to re-run.
- */
-function hbpInstallBundledPluginSchemas(): void
-{
-    $driver     = Env::get('DB_DRIVER', 'mysql');
-    $pluginsDir = ROOT_PATH . '/plugins';
-    if (!is_dir($pluginsDir)) {
-        return;
-    }
-    $pdo = DB::getInstance();
-    foreach (scandir($pluginsDir) as $pluginId) {
-        if ($pluginId[0] === '.' || $pluginId[0] === '_') {   // _incoming/ etc. are not plugins
-            continue;
-        }
-        $sqlFile = $pluginsDir . '/' . $pluginId . '/database/install.' . $driver . '.sql';
-        if (!is_file($sqlFile)) {
-            continue;
-        }
-        $sql = (string)file_get_contents($sqlFile);
-        foreach (array_filter(array_map('trim', explode(';', $sql)), fn($s) => $s !== '' && !str_starts_with($s, '--')) as $stmt) {
-            try {
-                $pdo->exec($stmt);
-            } catch (PDOException) {
-                // Ignore existing tables, etc. (idempotent)
-            }
-        }
-    }
-}
-
 function handleAdminCacheClear(string $adminPath): void
 {
     Gate::authorize('maintenance:run');
@@ -3023,6 +2960,10 @@ function handleAdminCacheClear(string $adminPath): void
 
 function handleSecureAsset(string $subPath): void
 {
+    // Draft media must never be stored by a CDN or shared cache. Stated here so it does not depend
+    // on the host's session.cache_limiter, and set first so the 403 / 404 responses carry it too.
+    header('Cache-Control: private, no-store');
+
     // strict admin-session check (403 if unauthenticated)
     if (!Auth::check()) {
         http_response_code(403);
@@ -3053,6 +2994,66 @@ function handleSecureAsset(string $subPath): void
     }
 
     readfile($file);
+}
+
+function handleAdminRedirect(string $adminPath, string $to): void
+{
+    header('Location: /' . $adminPath . $to, true, 302);
+    exit;
+}
+
+/**
+ * An admin page declared by an enabled plugin (manifest.json "admin_pages").
+ *
+ * The core checks the page's permission before the plugin's code runs; the CSRF token of every
+ * POST was already checked for the whole admin panel. What the plugin throws is recorded for the
+ * plugins screen and answered with a 500 page naming the plugin (in development, PHP's own
+ * display, as for public plugin routes).
+ */
+function handleAdminPluginPage(array $common, string $plugin, string $rest): void
+{
+    $found = PluginManager::findAdminPage($plugin, $rest);
+    if ($found === null) {
+        handleAdmin404($common);
+        return;
+    }
+    $page = $found['page'];
+    Gate::authorize($page['permission']);
+
+    require_once CORE_PATH . '/PluginErrors.php';
+    if (!is_file($page['file'])) {
+        handleAdmin404($common);
+        return;
+    }
+    require_once $page['file'];
+    $class  = $page['class'];
+    $method = $page['method'];
+    if (!class_exists($class) || !method_exists($class, $method)) {
+        PluginErrors::record($plugin, 'admin_page', "{$class}::{$method} does not exist");
+        handleAdmin404($common);
+        return;
+    }
+
+    $base    = '/' . $common['adminPath'] . '/ext/' . $plugin . ($page['path'] === '/' ? '' : $page['path']);
+    $context = [
+        'plugin' => $plugin,
+        'sub'    => $found['sub'],
+        'base'   => $base,
+        'common' => $common,
+    ];
+    try {
+        $class::$method($context);
+    } catch (Throwable $e) {
+        error_log(sprintf('[HBP WARNING] plugin admin page %s (%s::%s) failed: %s', $plugin, $class, $method, $e->getMessage()));
+        PluginErrors::record($plugin, 'admin_page', $e->getMessage());
+        if (Env::get('APP_ENV', 'production') === 'development') {
+            throw $e;
+        }
+        if (!headers_sent()) {
+            http_response_code(500);
+        }
+        View::render('admin/plugin_page_error', $common + ['pluginId' => $plugin]);
+    }
 }
 
 function handleAdmin404(array $common): void
