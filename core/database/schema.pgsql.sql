@@ -18,6 +18,7 @@
 --   6. Series (ordered runs of posts), character count and reading time (V001005000)
 --   7. Collections (ordered runs of series) (V001007000)
 --   8. Structured data from plugins (posts.structured_data) (V001009000)
+--   9. Editor autosave (post_autosaves) and save conflicts (posts.edit_revision) (V001011000)
 --
 -- [IMPORTANT - CHARACTER ENCODING] This schema assumes a database whose encoding is UTF8.
 --   A PostgreSQL database's encoding is fixed at CREATE DATABASE time and cannot be changed
@@ -156,6 +157,7 @@ CREATE TABLE IF NOT EXISTS posts (
   comment_count        INT          NOT NULL DEFAULT 0,
   published_at         TIMESTAMP    NULL,        -- Publication time (the truth for post date). NULL while draft. Stored as UTC
   deleted_at           TIMESTAMP    NULL,        -- Soft delete = trash. NULL = alive / non-NULL = time it was trashed
+  edit_revision        INT          NOT NULL DEFAULT 0, -- Moves on every change made by a person (save conflicts)
   created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uk_posts_type_lang_slug   UNIQUE (type, lang, slug),
@@ -221,6 +223,19 @@ CREATE TABLE IF NOT EXISTS attachments (
   created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_post_id ON attachments (post_id);
+
+-- ============================================================
+-- post_autosaves (editor autosave: one row per post and person; the post itself is not touched)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS post_autosaves (
+  post_id        INT          NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+  user_id        INT          NOT NULL DEFAULT 0,      -- 0 = Super User (not in users, so no foreign key)
+  form           TEXT         NOT NULL,                -- JSON: the editor form fields
+  base_revision  INT          NULL,                    -- posts.edit_revision the form was based on
+  saved_at       TIMESTAMP    NOT NULL,                -- UTC
+  PRIMARY KEY (post_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_post_autosaves_user ON post_autosaves (user_id, saved_at);
 
 -- ============================================================
 -- sessions
@@ -452,5 +467,6 @@ INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
   ('V001004000', 'seo_feeds_templates',               'BASELINE', CURRENT_TIMESTAMP),
   ('V001005000', 'series',                            'BASELINE', CURRENT_TIMESTAMP),
   ('V001007000', 'collections',                       'BASELINE', CURRENT_TIMESTAMP),
-  ('V001009000', 'structured_data',                   'BASELINE', CURRENT_TIMESTAMP)
+  ('V001009000', 'structured_data',                   'BASELINE', CURRENT_TIMESTAMP),
+  ('V001011000', 'post_autosaves',                    'BASELINE', CURRENT_TIMESTAMP)
   ON CONFLICT (version) DO NOTHING;

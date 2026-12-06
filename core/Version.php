@@ -21,5 +21,5 @@ declare(strict_types=1);
  */
 class HbpVersion
 {
-    public const VERSION = '1.10.0';
+    public const VERSION = '1.11.0';
 }

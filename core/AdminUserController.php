@@ -162,6 +162,9 @@ class AdminUserController
         }
 
         DB::execute('DELETE FROM users WHERE id=?', [$userId]);
+        // Their autosaves (post_autosaves has no foreign key to users: Super User is 0)
+        require_once CORE_PATH . '/Autosave.php';
+        Autosave::deleteUser($userId);
 
         // after deletion, regenerate the author singleton (remove the deleted user's entry)
         if (class_exists('AuthorCompiler')) {

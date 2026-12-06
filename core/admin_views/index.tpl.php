@@ -144,11 +144,12 @@
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-900/50 transition-colors">
                 <td class="px-4 py-3">
                     {% if ($view ?? 'active') === 'trash' %}
-                    <span class="font-medium text-slate-500">{{ $post['title'] }}</span>
+                    <span class="font-medium text-slate-500">{{ $post['title'] !== '' ? $post['title'] : '{@ untitled @}' }}</span>
                     {% else %}
                     <a href="/{{ $adminPath }}/post/edit/{{ $post['id'] }}" class="hover:text-emerald-500 font-medium">
-                        {{ $post['title'] }}
+                        {{ $post['title'] !== '' ? $post['title'] : '{@ untitled @}' }}
                     </a>
+                    {% if isset($autosaved[(int)$post['id']]) %}<span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400" title="{@ autosave_in_list_hint @}">{@ autosave_in_list @}</span>{% endif %}
                     {% endif %}
                     <span class="ml-1 font-mono text-xs text-slate-400">{{ $post['lang'] }}</span>
                 </td>
@@ -171,11 +172,13 @@
                     <div class="flex items-center gap-3">
                         <form method="post" action="/{{ $adminPath }}/post/restore">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                             <input type="hidden" name="id" value="{{ $post['id'] }}">
                             <button type="submit" class="text-emerald-500 hover:text-emerald-700 text-xs">{@ restore @}</button>
                         </form>
                         <form method="post" action="/{{ $adminPath }}/post/purge" onsubmit="return confirm('{@ confirm_purge @}')">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                             <input type="hidden" name="id" value="{{ $post['id'] }}">
                             <button type="submit" class="text-rose-400 hover:text-rose-600 text-xs">{@ delete_permanently @}</button>
                         </form>
@@ -183,6 +186,7 @@
                     {% else %}
                     <form method="post" action="/{{ $adminPath }}/post/delete" onsubmit="return confirm('{@ confirm_move_trash @}')">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                         <input type="hidden" name="id" value="{{ $post['id'] }}">
                         <button type="submit" class="text-rose-400 hover:text-rose-600 text-xs">{@ move_to_trash @}</button>
                     </form>
@@ -204,9 +208,10 @@
         <div class="flex items-center justify-between">
             <div class="min-w-0">
                 {% if ($view ?? 'active') === 'trash' %}
-                <div class="font-medium text-sm mb-1 truncate text-slate-500">{{ $post['title'] }}</div>
+                <div class="font-medium text-sm mb-1 truncate text-slate-500">{{ $post['title'] !== '' ? $post['title'] : '{@ untitled @}' }}</div>
                 {% else %}
-                <a href="/{{ $adminPath }}/post/edit/{{ $post['id'] }}" class="block font-medium text-sm mb-1 truncate">{{ $post['title'] }}</a>
+                <a href="/{{ $adminPath }}/post/edit/{{ $post['id'] }}" class="block font-medium text-sm mb-1 truncate">{{ $post['title'] !== '' ? $post['title'] : '{@ untitled @}' }}</a>
+                {% if isset($autosaved[(int)$post['id']]) %}<span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400" title="{@ autosave_in_list_hint @}">{@ autosave_in_list @}</span>{% endif %}
                 {% endif %}
                 <div class="flex items-center gap-2 text-xs text-slate-400">
                     {% if $post['status'] === 'published' %}
@@ -224,11 +229,13 @@
             <div class="flex items-center gap-3 flex-shrink-0 text-xs">
                 <form method="post" action="/{{ $adminPath }}/post/restore">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                     <input type="hidden" name="id" value="{{ $post['id'] }}">
                     <button type="submit" class="text-emerald-500">{@ restore @}</button>
                 </form>
                 <form method="post" action="/{{ $adminPath }}/post/purge" onsubmit="return confirm('{@ confirm_purge @}')">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                     <input type="hidden" name="id" value="{{ $post['id'] }}">
                     <button type="submit" class="text-rose-400">{@ delete_permanently @}</button>
                 </form>

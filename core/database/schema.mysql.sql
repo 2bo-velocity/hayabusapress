@@ -19,6 +19,7 @@
 --   6. Series (ordered runs of posts), character count and reading time (V001005000)
 --   7. Collections (ordered runs of series) (V001007000)
 --   8. Structured data from plugins (posts.structured_data) (V001009000)
+--   9. Editor autosave (post_autosaves) and save conflicts (posts.edit_revision) (V001011000)
 
 SET NAMES utf8mb4;
 SET CHARACTER SET utf8mb4;
@@ -157,6 +158,7 @@ CREATE TABLE IF NOT EXISTS `posts` (
   `comment_count`        INT UNSIGNED  NOT NULL DEFAULT 0,
   `published_at`         DATETIME      NULL DEFAULT NULL COMMENT 'Publication time (the truth for post date). NULL while draft. Stored as UTC',
   `deleted_at`           DATETIME      NULL DEFAULT NULL COMMENT 'Soft delete = trash. NULL = alive. Non-NULL = time it was trashed. The public side excludes it via Method A (unpublishing through status); the admin listings switch between normal and trash on deleted_at',
+  `edit_revision`        INT UNSIGNED  NOT NULL DEFAULT 0 COMMENT 'Moves on every change made by a person (save conflicts)',
   `created_at`           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -215,6 +217,20 @@ CREATE TABLE IF NOT EXISTS `attachments` (
   PRIMARY KEY (`id`),
   KEY `idx_post_id` (`post_id`),
   CONSTRAINT `fk_attachments_post` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- post_autosaves (editor autosave: one row per post and person; the post itself is not touched)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `post_autosaves` (
+  `post_id`        INT UNSIGNED  NOT NULL,
+  `user_id`        INT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '0 = Super User (not in users, so no foreign key)',
+  `form`           MEDIUMTEXT    NOT NULL COMMENT 'JSON: the editor form fields',
+  `base_revision`  INT UNSIGNED  NULL DEFAULT NULL COMMENT 'posts.edit_revision the form was based on',
+  `saved_at`       DATETIME      NOT NULL COMMENT 'UTC',
+  PRIMARY KEY (`post_id`, `user_id`),
+  KEY `idx_post_autosaves_user` (`user_id`, `saved_at`),
+  CONSTRAINT `fk_post_autosaves_post` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
@@ -442,4 +458,5 @@ INSERT IGNORE INTO `schema_migrations` (`version`, `name`, `checksum`, `applied_
   ('V001004000', 'seo_feeds_templates',               'BASELINE', NOW()),
   ('V001005000', 'series',                            'BASELINE', NOW()),
   ('V001007000', 'collections',                       'BASELINE', NOW()),
-  ('V001009000', 'structured_data',                   'BASELINE', NOW());
+  ('V001009000', 'structured_data',                   'BASELINE', NOW()),
+  ('V001011000', 'post_autosaves',                    'BASELINE', NOW());

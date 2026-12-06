@@ -1668,7 +1668,10 @@ function cmd_content_gc_empty_drafts(string $arg): void
         "SELECT id FROM posts
          WHERE status = 'draft' AND deleted_at IS NULL
            AND title = '' AND content_markdown = ''
-           AND created_at <= ?",
+           AND created_at <= ?
+           -- a new post that so far exists only as an autosave is not abandoned: deleting the row
+           -- would take the autosave with it (ON DELETE CASCADE)
+           AND NOT EXISTS (SELECT 1 FROM post_autosaves a WHERE a.post_id = posts.id)",
         [$cutoff]
     );
 

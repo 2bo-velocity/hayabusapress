@@ -13,6 +13,21 @@ declare(strict_types=1);
  * removed author_*_cache / related_posts_cache, uses the AuthorCompiler singleton
  *     trans_group / hreflang_cache support, HtmlSanitizer integration
  */
+/**
+ * A save refused because the post changed after the editor was opened (posts.edit_revision).
+ * The form has already been kept as the person's autosave; the caller only reports it.
+ */
+class PostSaveConflict extends RuntimeException
+{
+    public int $postId;   // no "readonly": PHP 8.0
+
+    public function __construct(int $postId)
+    {
+        $this->postId = $postId;
+        parent::__construct('The post was saved by someone else after you opened it.');
+    }
+}
+
 class AdminPostController
 {
     /**
@@ -24,6 +39,13 @@ class AdminPostController
 
     /** Set by save() when the chosen series was of another language and was left out. */
     private static bool $seriesDropped = false;
+    /** The last save() asked for "scheduled" without a usable date, so it saved a draft instead. */
+    private static bool $scheduleMissing = false;
+
+    public static function scheduleMissing(): bool
+    {
+        return self::$scheduleMissing;
+    }
 
     public static function seriesDropped(): bool
     {
@@ -128,16 +150,13 @@ class AdminPostController
      * $prefill (new posts only): ['type' => 'page', 'page_template' => 'hbp-contact'] to pre-seed the form,
      * e.g. from the "create a page with this template" link on the plugins screen.
      */
-    public static function getEditData(?int $postId, array $prefill = []): array
+    public static function getEditData(?int $postId, array $prefill = [], bool $restore = false): array
     {
         $post = $postId ? DB::fetchOne('SELECT * FROM posts WHERE id = ? LIMIT 1', [$postId]) : null;
 
         // Permission check (cannot edit others' posts)
-        if ($post && !Auth::isSuperUser() && Gate::cannot('post:edit_other')) {
-            if ((int)$post['user_id'] !== Auth::id()) {
-                http_response_code(403);
-                exit('403 Forbidden');
-            }
+        if ($post) {
+            self::assertCanEdit($post);
         }
 
         $categories = DB::fetchAll('SELECT id, type, lang, name FROM categories ORDER BY lang, type, name');
@@ -244,13 +263,43 @@ class AdminPostController
             'mayUseRaw'  => PostCompiler::currentMayUseRaw(),
         ];
 
+        $canPublish = Auth::isSuperUser() || Gate::can('post:publish');
+
+        // Autosave (core/Autosave.php): this person's autosave of the post, put over the form when
+        // asked (?restore=1); on a new post, the new posts that exist only as an autosave.
+        require_once CORE_PATH . '/Autosave.php';
+        $me        = Autosave::userKey();
+        $autosave  = null;
+        $restored  = false;
+        if ($post) {
+            $row = Autosave::get((int)$post['id'], $me);
+            if ($row !== null) {
+                $autosave = [
+                    'saved_at'   => $row['saved_at'],
+                    // The post was saved (by someone, or another tab) after this autosave's form was opened
+                    'post_moved' => $row['base_revision'] !== null && $row['base_revision'] !== (int)$post['edit_revision'],
+                ];
+                if ($restore) {
+                    [$post, $selectedTags] = Autosave::apply($post, $row['form']);
+                    $restored = true;
+                }
+            }
+        }
+
         return [
             // On new creation, return an empty array instead of null (so $post['x'] ?? '' works in templates and avoids warnings)
             'post'           => $post ?: [],
+            'autosave'       => $autosave,
+            'autosaveRestored' => $restored,
+            'autosaveEnabled'  => Autosave::enabled(),
+            'autosaveInterval' => Autosave::interval(),
+            'unsavedNew'     => $post ? [] : Autosave::unsavedNew($me),
             'rawTrust'       => $rawTrust,
             'postTemplates'  => $postId ? [] : DB::fetchAll('SELECT id, name FROM post_templates ORDER BY name'),
-            'publishSlots'   => (function () use ($post) { require_once CORE_PATH . '/PublishSlots.php'; return !empty($post['id']) ? PublishSlots::slots() : []; })(),
-            'nextFreeSlot'   => (function () use ($post) { require_once CORE_PATH . '/PublishSlots.php'; return !empty($post['id']) ? PublishSlots::nextFree() : null; })(),
+            // Publishing and scheduling are offered to roles that may do them (save() enforces it too)
+            'canPublish'     => $canPublish,
+            'publishSlots'   => $canPublish ? (function () { require_once CORE_PATH . '/PublishSlots.php'; return PublishSlots::slots(); })() : [],
+            'nextFreeSlot'   => $canPublish ? (function () { require_once CORE_PATH . '/PublishSlots.php'; return PublishSlots::nextFree(); })() : null,
             'redirects'      => $post ? (function () use ($post) { require_once CORE_PATH . '/RedirectCompiler.php'; return RedirectCompiler::forPost((int)$post['id']); })() : [],
             'categories'     => $categories,
             'seriesList'     => $seriesList,
@@ -318,10 +367,36 @@ class AdminPostController
         }
     }
 
+    /**
+     * Stop (403) unless the current user may edit $post: Super User, holders of post:edit_other, or
+     * the post's own author. Every path that writes a post by id goes through this — the id comes
+     * from the form, so checking only when the editor is opened is not enough.
+     *
+     * @param array{user_id:mixed} $post
+     */
+    public static function assertCanEdit(array $post): void
+    {
+        if (Auth::isSuperUser() || Gate::can('post:edit_other')) {
+            return;
+        }
+        // Super User's own posts have user_id NULL; staff never own those
+        if ($post['user_id'] === null || (int)$post['user_id'] !== Auth::id()) {
+            http_response_code(403);
+            exit('403 Forbidden');
+        }
+    }
+
     /** Save a post (shared for new and update) */
     public static function save(array $input): int
     {
         $postId    = (int)($input['id'] ?? 0);
+        if ($postId > 0) {
+            $owner = DB::fetchOne('SELECT user_id FROM posts WHERE id = ? LIMIT 1', [$postId]);
+            if (!$owner) {
+                throw new InvalidArgumentException(HbpLocale::t('err_post_not_found', 'The post was not found.'));
+            }
+            self::assertCanEdit($owner);
+        }
         $type      = in_array($input['type'] ?? 'post', ['post', 'page']) ? $input['type'] : 'post';
         $lang      = trim($input['lang'] ?? Env::get('SITE_DEFAULT_LANG', 'en'));
         if (!preg_match('/^[a-z]{2,5}$/', $lang)) {
@@ -330,27 +405,32 @@ class AdminPostController
         $title     = trim($input['title'] ?? '');
         $markdown  = $input['content_markdown'] ?? '';
         $status    = in_array($input['status'] ?? 'draft', ['published', 'draft', 'scheduled']) ? $input['status'] : 'draft';
-        // scheduled-publish datetime (used only for scheduled; UTC conversion)
-        $scheduledAt = null;
-        if ($status === 'scheduled' && !empty($input['scheduled_at'])) {
-            $tz = class_exists('Env') ? Env::get('APP_TIMEZONE', 'UTC') : 'UTC';
-            try {
-                $dt          = new DateTimeImmutable($input['scheduled_at'], new DateTimeZone($tz));
-                $scheduledAt = $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-            } catch (Throwable) {
-                $status = 'draft'; // Fall back to draft on parse failure
-            }
+
+        // The status chosen in the editor is what gets saved, a new post included: the save button
+        // says what it will do ("Publish" / "Schedule" / "Save draft") and the status starts as a
+        // draft, so nothing becomes public unless the author picked it. A future autosave must
+        // always save a draft. Roles without post:publish (Contributor) can only save drafts.
+        $canPublish = Auth::isSuperUser() || Gate::can('post:publish');
+        if (!$canPublish) {
+            $status = 'draft';
         }
 
-        // the first save of a new creation always creates the row as a draft (status='draft', published_at=NULL).
-        // Publish/schedule can only transition via explicit operations on the later edit screen (and while holding post:publish).
-        // This structurally prevents the accident of "accidentally publishing while still entering a new post".
-        // Also, roles without post:publish (Contributor, etc.) cannot transition to publish/schedule.
-        $canPublish = Auth::isSuperUser() || Gate::can('post:publish');
-        if ($postId === 0 || !$canPublish) {
-            if ($status !== 'draft') {
-                $status      = 'draft';
-                $scheduledAt = null;
+        // scheduled-publish datetime (used only for scheduled; UTC conversion). Without a usable
+        // date the post would be "scheduled" for no time and never go out: save a draft and say so
+        // (throwing would re-render the editor from the database and lose what was typed).
+        self::$scheduleMissing = false;
+        $scheduledAt = null;
+        if ($status === 'scheduled') {
+            $tz = class_exists('Env') ? Env::get('APP_TIMEZONE', 'UTC') : 'UTC';
+            try {
+                if (trim((string)($input['scheduled_at'] ?? '')) === '') {
+                    throw new InvalidArgumentException('no date');
+                }
+                $dt          = new DateTimeImmutable((string)$input['scheduled_at'], new DateTimeZone($tz));
+                $scheduledAt = $dt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+            } catch (Throwable) {
+                $status = 'draft';
+                self::$scheduleMissing = true;
             }
         }
 
@@ -516,7 +596,22 @@ class AdminPostController
             );
             $postId = (int)DB::lastInsertId();
         } else {
-            // Update
+            // Update. First claim the next edit revision, in one statement and before anything is
+            // moved or written: if the post changed after this form was opened (another person, or
+            // another tab), the save is refused and the form kept as this person's autosave, so
+            // neither side's work is lost. Without base_revision (a post the form created itself:
+            // its first save, or one an image upload or an autosave created) there is no check.
+            require_once CORE_PATH . '/Autosave.php';
+            $baseRaw      = $input['base_revision'] ?? '';
+            $baseRevision = is_string($baseRaw) && ctype_digit($baseRaw) ? (int)$baseRaw : null;
+            $claimed = $baseRevision === null
+                ? DB::execute('UPDATE posts SET edit_revision = edit_revision + 1 WHERE id = ?', [$postId])
+                : DB::execute('UPDATE posts SET edit_revision = edit_revision + 1 WHERE id = ? AND edit_revision = ?', [$postId, $baseRevision]);
+            if ($claimed === 0) {
+                Autosave::store($postId, Autosave::userKey(), Autosave::collect($input), $baseRevision);
+                throw new PostSaveConflict($postId);
+            }
+
             $existing      = DB::fetchOne('SELECT type, lang, slug, status, trans_group, published_at FROM posts WHERE id = ? LIMIT 1', [$postId]);
             $oldStatus     = $existing['status'] ?? 'draft';
             $oldTransGroup = $existing['trans_group'] ?? '';
@@ -659,6 +754,10 @@ class AdminPostController
             Scheduler::recompileNext();
         }
 
+        // Saved: this person's autosave of the post (if any) is now behind the post
+        require_once CORE_PATH . '/Autosave.php';
+        Autosave::delete($postId, Autosave::userKey());
+
         self::firePostSaved([
             'post_id'   => $postId,
             'type'      => $type,
@@ -749,7 +848,7 @@ class AdminPostController
 
         $now = gmdate('Y-m-d H:i:s');
         DB::execute(
-            "UPDATE posts SET deleted_at = ?, status = 'draft', updated_at = ? WHERE id = ?",
+            "UPDATE posts SET deleted_at = ?, status = 'draft', updated_at = ?, edit_revision = edit_revision + 1 WHERE id = ?",
             [$now, $now, $postId]
         );
         Counters::applyPostChange($counterBefore, Counters::snapshot($postId));
@@ -787,7 +886,7 @@ class AdminPostController
         $seriesBefore  = Series::snapshot($postId);
 
         $now = gmdate('Y-m-d H:i:s');
-        DB::execute('UPDATE posts SET deleted_at = NULL, updated_at = ? WHERE id = ?', [$now, $postId]);
+        DB::execute('UPDATE posts SET deleted_at = NULL, updated_at = ?, edit_revision = edit_revision + 1 WHERE id = ?', [$now, $postId]);
         Counters::applyPostChange($counterBefore, Counters::snapshot($postId));
         Series::applyPostChange($seriesBefore, Series::snapshot($postId));
 

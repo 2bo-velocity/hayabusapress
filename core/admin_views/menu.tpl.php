@@ -11,6 +11,9 @@ $locations = [
     'sp_footer'       => '{@ menu_sp_footer @}',
 ];
 $activeLocation = $_GET['location'] ?? 'pc_header';
+if (!is_string($activeLocation) || !isset($locations[$activeLocation])) {
+    $activeLocation = 'pc_header';
+}
 $activeItems = $menus[$activeLocation] ?? [];
 ?>
 {% include 'admin/_layout_head' %}

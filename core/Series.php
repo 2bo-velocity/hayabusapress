@@ -183,10 +183,11 @@ final class Series
      */
     public static function reorder(int $seriesId, array $ids, array $parts): void
     {
-        $current = array_map('intval', array_column(
-            DB::fetchAll('SELECT id FROM posts WHERE series_id = ? ORDER BY series_order, id', [$seriesId]),
-            'id'
-        ));
+        $rows    = DB::fetchAll('SELECT id, series_part FROM posts WHERE series_id = ? ORDER BY series_order, id', [$seriesId]);
+        $current = array_map('intval', array_column($rows, 'id'));
+        // Chapter headings as stored: a post's edit revision moves only when its heading changes (the
+        // editor form carries the heading, not the position, so a reorder alone is no save conflict)
+        $partNow = array_column($rows, 'series_part', 'id');
         $ids   = array_values(array_intersect(array_unique(array_map('intval', $ids)), $current));
         $order = array_merge($ids, array_values(array_diff($current, $ids)));
 
@@ -200,7 +201,8 @@ final class Series
                 if ($part === false) {
                     DB::execute('UPDATE posts SET series_order = ? WHERE id = ? AND series_id = ?', [$pos, $id, $seriesId]);
                 } else {
-                    DB::execute('UPDATE posts SET series_order = ?, series_part = ? WHERE id = ? AND series_id = ?', [$pos, $part, $id, $seriesId]);
+                    $bump = ($partNow[$id] ?? null) !== $part ? ', edit_revision = edit_revision + 1' : '';
+                    DB::execute("UPDATE posts SET series_order = ?, series_part = ?{$bump} WHERE id = ? AND series_id = ?", [$pos, $part, $id, $seriesId]);
                 }
             }
             $pdo->commit();

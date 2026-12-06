@@ -357,6 +357,12 @@ match (true) {
     $subPath === '/post/save' && isPost()
     => handleAdminPostSave($commonData, $adminPath),
 
+    // Autosave of the editor (JSON; never touches the post) and discarding one
+    $subPath === '/post/autosave' && isPost()
+    => handleAdminPostAutosave(),
+    $subPath === '/post/autosave/discard' && isPost()
+    => handleAdminPostAutosaveDiscard($adminPath),
+
     // deletion is two-stage (logical trash -> physical complete deletion)
     $subPath === '/post/delete' && isPost()
     => handleAdminPostTrash($adminPath),           // Move to trash (logical delete)
@@ -408,7 +414,7 @@ match (true) {
 
     // --- Category/tag management ---
     $subPath === '/categories' => handleAdminCategories($commonData),
-    $subPath === '/category/save' && isPost() => handleAdminCategorySave($adminPath),
+    $subPath === '/category/save' && isPost() => handleAdminCategorySave($commonData, $adminPath),
     $subPath === '/category/delete' && isPost() => handleAdminCategoryDelete($adminPath),
 
     $subPath === '/tags' => handleAdminTags($commonData),
@@ -594,6 +600,25 @@ function adminRedirect(string $adminPath, string $back, array $query = []): void
     exit;
 }
 
+/**
+ * The list state (filters, tab, page) a form posted back as "back", reduced to the given keys.
+ * Lets a row action return to the same view instead of the list's first page; values are
+ * re-validated by the list handler, and the path is fixed by the caller (no open redirect).
+ */
+function adminListState(mixed $back, array $keys): array
+{
+    $state = [];
+    if (is_string($back) && $back !== '' && strlen($back) <= 2000) {
+        parse_str($back, $parsed);
+        foreach ($keys as $k) {
+            if (isset($parsed[$k]) && is_string($parsed[$k]) && $parsed[$k] !== '') {
+                $state[$k] = $parsed[$k];
+            }
+        }
+    }
+    return $state;
+}
+
 /** A return path posted by a form: a screen of this admin panel only (no open redirect). */
 function adminBackPath(mixed $back): string
 {
@@ -705,6 +730,22 @@ function handleAdminLogin(string $adminPath, string $siteName, string $subPath):
     View::render('admin/login', compact('siteName', 'adminPath', 'error') + ['htmlLang' => $loginLocale]);
 }
 
+/**
+ * Query keys of the content list that a row action carries back (see adminListState()).
+ * Functions, not top-level consts: the router runs before a const below it would be defined.
+ */
+function postListKeys(): array
+{
+    return ['view', 'q', 'type', 'status', 'category_id', 'tag_id', 'series_id',
+            'pub_from', 'pub_to', 'cre_from', 'cre_to', 'page'];
+}
+
+/** Same for the comment list. */
+function commentListKeys(): array
+{
+    return ['status', 'q_name', 'q_email', 'q_url', 'cre_from', 'cre_to', 'post_id', 'page'];
+}
+
 function handleAdminPosts(array $common): void
 {
     // normal / trash view + search, filtering, pagination
@@ -766,6 +807,12 @@ function handleAdminPosts(array $common): void
         'catNames'      => $catNames,
         'authorNames'   => $authorNames,
         'baseQuery'     => $baseQuery,
+        // Posts with an autosave of the person looking (core/Autosave.php), marked in the list
+        'autosaved'     => (static function (array $posts): array {
+            require_once CORE_PATH . '/Autosave.php';
+            return Autosave::flagged(Autosave::userKey(), array_column($posts, 'id'));
+        })($result['posts']),
+        'listQuery'     => http_build_query($qsParams + ($result['page'] > 1 ? ['page' => $result['page']] : [])),
     ]));
 }
 
@@ -964,8 +1011,69 @@ function handleAdminPostEdit(array $common, int $postId): void
         'page_template' => $_GET['page_template'] ?? '',
         'template'      => (int)($_GET['template'] ?? 0),
     ];
-    $data = AdminPostController::getEditData($postId > 0 ? $postId : null, $prefill);
+    // ?restore=1 puts this person's autosave over the form (core/Autosave.php)
+    $data = AdminPostController::getEditData($postId > 0 ? $postId : null, $prefill, $postId > 0 && !empty($_GET['restore']));
     View::render('admin/edit', array_merge($common, $data));
+}
+
+/**
+ * Autosave the editor form (core/Autosave.php). Answers JSON; the post itself is not touched.
+ * A new post gets its empty draft row here (as on the first image upload) once it has a title or body.
+ */
+function handleAdminPostAutosave(): void
+{
+    header('Content-Type: application/json; charset=UTF-8');
+    header('Cache-Control: no-store');
+    $answer = static function (int $code, array $body): void {
+        http_response_code($code);
+        echo json_encode($body, JSON_UNESCAPED_UNICODE);
+        exit;
+    };
+    require_once CORE_PATH . '/Autosave.php';
+    if (!Autosave::enabled()) {
+        $answer(403, ['ok' => false, 'reason' => 'disabled']);
+    }
+    if (!Auth::isSuperUser() && Gate::cannot('post:create')) {
+        $answer(403, ['ok' => false, 'reason' => 'forbidden']);
+    }
+    $form = Autosave::collect($_POST);
+    if (strlen((string)$form['content_markdown']) > Autosave::MAX_BODY) {
+        $answer(413, ['ok' => false, 'reason' => 'too_large']);
+    }
+    $postId  = (int)($_POST['id'] ?? 0);
+    $baseRaw = $_POST['base_revision'] ?? '';
+    $base    = is_string($baseRaw) && ctype_digit($baseRaw) ? (int)$baseRaw : null;
+    try {
+        if ($postId > 0) {
+            $post = DB::fetchOne('SELECT user_id FROM posts WHERE id = ? LIMIT 1', [$postId]);
+            if (!$post) {
+                $answer(404, ['ok' => false, 'reason' => 'not_found']);
+            }
+            AdminPostController::assertCanEdit($post);   // someone else's post: 403
+        } else {
+            if (!Autosave::hasContent($form)) {
+                $answer(200, ['ok' => true, 'skipped' => true]);   // nothing written yet: no empty drafts
+            }
+            $postId = AdminPostController::createEmptyDraft((string)$form['type'], (string)$form['lang']);
+            $base   = null;
+        }
+        $savedAt = Autosave::store($postId, Autosave::userKey(), $form, $base);
+        $answer(200, ['ok' => true, 'post_id' => $postId, 'saved_at' => Format::datetime($savedAt)]);
+    } catch (Throwable $e) {
+        error_log('[HBP] autosave failed: ' . $e->getMessage());
+        $answer(500, ['ok' => false, 'reason' => 'error']);
+    }
+}
+
+/** Throw away this person's autosave of a post (others' autosaves are not touched). */
+function handleAdminPostAutosaveDiscard(string $adminPath): void
+{
+    require_once CORE_PATH . '/Autosave.php';
+    $postId = (int)($_POST['id'] ?? 0);
+    if ($postId > 0) {
+        Autosave::delete($postId, Autosave::userKey());
+    }
+    adminRedirect($adminPath, $postId > 0 ? '/post/edit/' . $postId : '/post/new', ['autosave_discarded' => '1']);
 }
 
 function handleAdminPostSave(array $common, string $adminPath): void
@@ -1009,7 +1117,15 @@ function handleAdminPostSave(array $common, string $adminPath): void
         if (AdminPostController::seriesDropped()) {
             $hint .= '&series_lang=1';
         }
+        // "Scheduled" was chosen without a date, so it was saved as a draft
+        if (AdminPostController::scheduleMissing()) {
+            $hint .= '&schedule_missing=1';
+        }
         header('Location: /' . $adminPath . '/post/edit/' . $id . '?saved=1' . $hint);
+    } catch (PostSaveConflict $e) {
+        // Someone (or another tab) saved the post after this form was opened. Nothing was written;
+        // the form is this person's autosave now, and the editor offers to restore it.
+        header('Location: /' . $adminPath . '/post/edit/' . $e->postId . '?conflict=1');
     } catch (Exception $e) {
         $data = AdminPostController::getEditData(!empty($_POST['id']) ? (int)$_POST['id'] : null);
         View::render('admin/edit', array_merge($common, $data, ['error' => $e->getMessage()]));
@@ -1024,7 +1140,7 @@ function handleAdminPostTrash(string $adminPath): void
     if (assertCanDeletePost($postId)) {
         AdminPostController::trash($postId);
     }
-    header('Location: /' . $adminPath . '/posts?trashed=1');
+    adminRedirect($adminPath, '/posts', adminListState($_POST['back'] ?? null, postListKeys()) + ['trashed' => '1']);
     exit;
 }
 
@@ -1035,7 +1151,7 @@ function handleAdminPostRestore(string $adminPath): void
     if (assertCanDeletePost($postId)) {
         AdminPostController::restore($postId);
     }
-    header('Location: /' . $adminPath . '/posts?view=trash&restored=1');
+    adminRedirect($adminPath, '/posts', ['view' => 'trash'] + adminListState($_POST['back'] ?? null, postListKeys()) + ['restored' => '1']);
     exit;
 }
 
@@ -1046,7 +1162,7 @@ function handleAdminPostPurge(string $adminPath): void
     if (assertCanDeletePost($postId)) {
         AdminPostController::delete($postId);
     }
-    header('Location: /' . $adminPath . '/posts?view=trash&purged=1');
+    adminRedirect($adminPath, '/posts', ['view' => 'trash'] + adminListState($_POST['back'] ?? null, postListKeys()) + ['purged' => '1']);
     exit;
 }
 
@@ -1125,7 +1241,9 @@ function handleAdminComments(array $common): void
     unset($tabParams['status']);
     $tabQuery = http_build_query($tabParams);
 
-    View::render('admin/comments', array_merge($common, compact('comments', 'status', 'counts', 'filters', 'page', 'pages', 'total', 'baseQuery', 'tabQuery')));
+    $listQuery = http_build_query($qsParams + ($page > 1 ? ['page' => $page] : []));
+
+    View::render('admin/comments', array_merge($common, compact('comments', 'status', 'counts', 'filters', 'page', 'pages', 'total', 'baseQuery', 'tabQuery', 'listQuery')));
 }
 
 function handleAdminCommentAction(string $adminPath): void
@@ -1146,7 +1264,8 @@ function handleAdminCommentAction(string $adminPath): void
         require_once CORE_PATH . '/CommentCompiler.php';
         CommentCompiler::compile((int)$comment['post_id']);
     }
-    header('Location: /' . $adminPath . '/comments');
+    // Back to the same tab, filters and page (the list clamps a page that no longer exists)
+    adminRedirect($adminPath, '/comments', adminListState($_POST['back'] ?? null, commentListKeys()));
     exit;
 }
 
@@ -1189,7 +1308,8 @@ function handleAdminMenuSave(string $adminPath): void
     require_once CORE_PATH . '/CacheManager.php';
     CacheManager::purgeAll();
 
-    header('Location: /' . $adminPath . '/menu?saved=1');
+    // Return to the tab that was saved, not the default one
+    header('Location: /' . $adminPath . '/menu?location=' . rawurlencode($location) . '&saved=1');
     exit;
 }
 
@@ -1905,15 +2025,16 @@ function hbpSeriesSideEffects(array $langs): void
     }
 }
 
-function handleAdminCategories(array $common): void
+/** $categoryForm: the values a failed save posted, shown again in the form (same category, nothing retyped). */
+function handleAdminCategories(array $common, ?array $categoryForm = null): void
 {
     Gate::authorize('taxonomy:manage');
     $categories    = DB::fetchAll("SELECT * FROM categories ORDER BY lang, type, name");
     $contentLocales = HbpLocale::getAvailableContentLocales();
-    View::render('admin/categories', array_merge($common, compact('categories', 'contentLocales')));
+    View::render('admin/categories', array_merge($common, compact('categories', 'contentLocales', 'categoryForm')));
 }
 
-function handleAdminCategorySave(string $adminPath): void
+function handleAdminCategorySave(array $common, string $adminPath): void
 {
     Gate::authorize('taxonomy:manage');
     $id   = (int)($_POST['id'] ?? 0);
@@ -1925,10 +2046,23 @@ function handleAdminCategorySave(string $adminPath): void
     $slug = trim($_POST['slug'] ?? '');
     if ($slug === '') $slug = mb_strtolower(preg_replace('/[^\w-]/u', '-', $name));
     $slug = trim(preg_replace('/-+/', '-', $slug), '-');
+    // On failure, render the form again with what was posted (a redirect would lose the input and,
+    // when editing, drop back to the add form)
+    $failed = static function () use ($common, $id, $type, $lang): void {
+        handleAdminCategories($common, [
+            'id'           => $id,
+            'type'         => $type,
+            'lang'         => $lang,
+            'name'         => (string)($_POST['name'] ?? ''),
+            'slug'         => (string)($_POST['slug'] ?? ''),
+            'hashtags'     => (string)($_POST['hashtags'] ?? ''),
+            'feed_enabled' => !empty($_POST['feed_enabled']),
+        ]);
+        exit;
+    };
     // categories.name NOT NULL (reject empty string) + VARCHAR(255) limit
     if ($name === '') {
-        header('Location: /' . $adminPath . '/categories?error=1');
-        exit;
+        $failed();
     }
     $name = mb_substr($name, 0, 255);
     $slug = mb_substr($slug, 0, 255);
@@ -1946,8 +2080,7 @@ function handleAdminCategorySave(string $adminPath): void
             DB::execute('INSERT INTO categories (type, lang, slug, name, hashtags, feed_enabled) VALUES (?,?,?,?,?,?)', [$type, $lang, $slug, $name, $hashtags, $feedOn]);
         }
     } catch (Throwable) {
-        header('Location: /' . $adminPath . '/categories?error=1');
-        exit;
+        $failed();
     }
     CategoryCompiler::compile();
     // Share text carries the hashtags, and category feeds follow the slug and the switch

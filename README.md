@@ -1282,9 +1282,13 @@ Dropping an image onto the body:
 
 A freshly uploaded image is still in `storage/upload/` (not yet under `public/`), so the production URL would 404 in preview. The **preview compiler (admin-only)** therefore rewrites `/assets/articles/{file}` → `/admin/media/draft-image?file={file}` for files not yet published, and that admin-only endpoint `readfile()`s them from `storage/upload/`. This rewrite happens **only in the admin preview path** — the public FPC fast path is never involved, and the DB Markdown stays clean.
 
-### Autosave
+### Autosave and save conflicts
 
-The draft is autosaved periodically (server-side `status='draft'`, plus optional browser local storage as a transient buffer). The save endpoint must be allowed by CSP `connect-src`.
+While you write, the editor form is saved every `AUTOSAVE_INTERVAL` seconds (default 30) to a table of its own, `post_autosaves` — one row per post and person. **The post itself is not touched**: nothing is rendered, purged or published, and plugins are not called, so a published post never shows half-written text. When you open the editor again and an autosave is there, it offers **Restore** (the form is filled from the autosave; status and publishing date stay as the post has them) or **Discard**. Saving the post removes your autosave. A new post that was only ever autosaved is listed on the new-post screen, and `content:gc-empty-drafts` leaves it alone.
+
+- **Turning it off:** `AUTOSAVE_ENABLED=false` in `.env` stops it for the whole site. Each writer can also pause it with the **Autosave** switch in the editor; the choice is kept in that browser.
+- **Save conflicts:** the form carries the post's edit revision (`posts.edit_revision`, moved only by changes a person makes: saving, trash and restore, scheduled publishing, a changed chapter heading). If the post moved on after you opened it — someone else saved it, or you did in another tab — your save is refused instead of overwriting theirs, and what you typed is kept as your autosave to restore after checking.
+- **Leaving the page:** while a change has not reached the server (by an autosave or the save button), the browser asks before you leave. This and the conflict check work even with autosave off.
 
 ### Attachment List & Delete
 

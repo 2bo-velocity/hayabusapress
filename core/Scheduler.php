@@ -94,7 +94,7 @@ class Scheduler
 
             // Promote status to published (keep published_at at the scheduled time)
             DB::execute(
-                "UPDATE posts SET status = 'published', updated_at = ? WHERE id = ? AND status = 'scheduled'",
+                "UPDATE posts SET status = 'published', updated_at = ?, edit_revision = edit_revision + 1 WHERE id = ? AND status = 'scheduled'",
                 [gmdate('Y-m-d H:i:s'), $post['id']]
             );
 

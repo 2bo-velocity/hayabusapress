@@ -3,16 +3,20 @@
 $pageTitle = '{@ categories_tags @}';
 // ?edit=ID turns the add form into an edit form for that category
 $editCat = null;
+$editId  = isset($categoryForm) ? (int)$categoryForm['id'] : (int)($_GET['edit'] ?? 0);
 foreach ($categories as $c) {
-    if ((int)$c['id'] === (int)($_GET['edit'] ?? 0)) { $editCat = $c; }
+    if ((int)$c['id'] === $editId) { $editCat = $c; }
 }
+// The form's values: the category being edited, or what a failed save posted
+$form = $categoryForm ?? $editCat ?? [];
+$saveError = !empty($_GET['error']) || isset($categoryForm);
 $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 {% include 'admin/_layout_head' %}
 
 <h2 class="text-xl font-bold mb-6">{@ category_management @}</h2>
 {% if $_GET['saved'] %}<div class="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 text-sm">{@ save_success @}</div>{% endif %}
-{% if $_GET['error'] %}<div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 text-sm">{@ save_error @}</div>{% endif %}
+{% if $saveError %}<div class="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 text-sm">{@ save_error @}</div>{% endif %}
 
 <div class="grid md:grid-cols-2 gap-6">
     <!-- Category list -->
@@ -55,24 +59,24 @@ $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
             <form method="post" action="/{{ $adminPath }}/category/save" class="space-y-3">
     {{{ Security::csrfField() }}}
                 <input type="hidden" name="id" value="<?= (int)($editCat['id'] ?? 0) ?>">
-                <input type="text" name="name" placeholder="{@ name @}" required value="<?= $e($editCat['name'] ?? '') ?>"
+                <input type="text" name="name" placeholder="{@ name @}" required value="<?= $e($form['name'] ?? '') ?>"
                        class="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-emerald-500">
-                <input type="text" name="slug" placeholder="{@ slug_optional @}" value="<?= $e($editCat['slug'] ?? '') ?>"
+                <input type="text" name="slug" placeholder="{@ slug_optional @}" value="<?= $e($form['slug'] ?? '') ?>"
                        class="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-emerald-500">
-                <input type="text" name="hashtags" placeholder="{@ category_hashtags @}" maxlength="255" value="<?= $e($editCat['hashtags'] ?? '') ?>"
+                <input type="text" name="hashtags" placeholder="{@ category_hashtags @}" maxlength="255" value="<?= $e($form['hashtags'] ?? '') ?>"
                        class="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-emerald-500">
                 <p class="text-xs text-slate-400">{@ category_hashtags_hint @}</p>
                 <label class="flex items-center gap-2 text-sm cursor-pointer">
-                    <input type="checkbox" name="feed_enabled" value="1" <?= !empty($editCat['feed_enabled']) ? 'checked' : '' ?>> {@ category_feed_enabled @}
+                    <input type="checkbox" name="feed_enabled" value="1" <?= !empty($form['feed_enabled']) ? 'checked' : '' ?>> {@ category_feed_enabled @}
                 </label>
                 <div class="grid grid-cols-2 gap-2">
                     <select name="type" class="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-emerald-500">
                         <option value="post">{@ type_for_post @}</option>
-                        <option value="page" <?= ($editCat['type'] ?? '') === 'page' ? 'selected' : '' ?>>{@ type_for_page @}</option>
+                        <option value="page" <?= ($form['type'] ?? '') === 'page' ? 'selected' : '' ?>>{@ type_for_page @}</option>
                     </select>
                     <select name="lang" class="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-xl dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:border-emerald-500">
                         {% foreach $contentLocales as $lCode => $lLabel %}
-                        <option value="{{ $lCode }}" <?= ($editCat['lang'] ?? '') === $lCode ? 'selected' : '' ?>>{{ $lLabel }}</option>
+                        <option value="{{ $lCode }}" <?= ($form['lang'] ?? '') === $lCode ? 'selected' : '' ?>>{{ $lLabel }}</option>
                         {% endforeach %}
                     </select>
                 </div>

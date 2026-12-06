@@ -86,6 +86,7 @@ $tabs = ['pending' => '{@ pending @}', 'approved' => '{@ approved @}', 'spam' =>
                     {% if $status !== 'approved' %}
                     <form method="post" action="/{{ $adminPath }}/comment/action">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                         <input type="hidden" name="id"     value="{{ $comment['id'] }}">
                         <input type="hidden" name="action" value="approve">
                         <button type="submit" class="text-xs bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 px-2 py-1 rounded-lg hover:bg-emerald-200">{@ approve @}</button>
@@ -94,6 +95,7 @@ $tabs = ['pending' => '{@ pending @}', 'approved' => '{@ approved @}', 'spam' =>
                     {% if $status !== 'spam' %}
                     <form method="post" action="/{{ $adminPath }}/comment/action">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                         <input type="hidden" name="id"     value="{{ $comment['id'] }}">
                         <input type="hidden" name="action" value="spam">
                         <button type="submit" class="text-xs bg-slate-100 dark:bg-slate-800 text-slate-500 px-2 py-1 rounded-lg hover:bg-slate-200">{@ spam @}</button>
@@ -101,6 +103,7 @@ $tabs = ['pending' => '{@ pending @}', 'approved' => '{@ approved @}', 'spam' =>
                     {% endif %}
                     <form method="post" action="/{{ $adminPath }}/comment/action" onsubmit="return confirm('{@ confirm_delete @}')">
     {{{ Security::csrfField() }}}
+    <input type="hidden" name="back" value="{{ $listQuery }}">
                         <input type="hidden" name="id"     value="{{ $comment['id'] }}">
                         <input type="hidden" name="action" value="delete">
                         <button type="submit" class="text-xs bg-rose-50 dark:bg-rose-900/20 text-rose-500 px-2 py-1 rounded-lg hover:bg-rose-100">{@ delete @}</button>
